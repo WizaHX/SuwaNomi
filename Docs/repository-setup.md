@@ -40,7 +40,9 @@ git subtree pull --prefix=suwa-webUI upstream-webui v20260929.01
 
 These are example versions. When updating, choose the desired stable tags from the [server releases](https://github.com/Suwayomi/Suwayomi-Server/releases) and [WebUI releases](https://github.com/Suwayomi/Suwayomi-WebUI/releases), checking their compatibility. Pulling an older tag does not remove newer upstream commits already merged.
 
-Resolve any merge conflicts, then build and test before pushing.
+When updating upstream, also check the corresponding upstream Docker image and update the runtime digest in `Dockerfile`. Verify both AMD64 and ARM64 image configurations and carry over changed environment/startup settings: subtree pulls do not update this pin.
+
+Resolve any merge conflicts, then build and test using GitHub Actions.
 
 ## Working state and agent instructions
 

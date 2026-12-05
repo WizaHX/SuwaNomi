@@ -1,5 +1,5 @@
 # Upstream runtime includes Java, CEF libraries, Xvfb, tini and the standard startup scripts.
-FROM ghcr.io/suwayomi/suwayomi-server:preview@sha256:cd75d94a62e83b6cde003475b062022ada55080269b356d32a9b6806f256f321 AS runtime
+FROM ghcr.io/suwayomi/suwayomi-server:stable@sha256:7e25953e143c890417d1e69426281c6e8e470cca208b1cbdca684e8236c2bb13 AS runtime
 
 COPY --chown=1000:1000 .docker-build/server.jar /home/suwayomi/startup/tachidesk_latest.jar
 
@@ -13,8 +13,10 @@ ENV JAVA_HOME=/opt/java/openjdk \
     LANG=en_US.UTF-8 \
     LANGUAGE=en_US:en \
     LC_ALL=en_US.UTF-8 \
-    JAVA_VERSION=jdk-25.0.4+7 \
-    HOME=/home/suwayomi
+    JAVA_VERSION=jdk-25.0.5.1+2 \
+    HOME=/home/suwayomi \
+    MALLOC_ARENA_MAX=2 \
+    JDK_JAVA_OPTIONS="-XX:TrimNativeHeapInterval=60000 -XX:G1PeriodicGCInterval=300000 -XX:MaxHeapFreeRatio=30 -XX:MinHeapFreeRatio=10"
 USER suwayomi
 WORKDIR /home/suwayomi
 EXPOSE 4567
