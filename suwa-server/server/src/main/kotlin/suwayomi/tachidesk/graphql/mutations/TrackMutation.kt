@@ -4,7 +4,6 @@ package suwayomi.tachidesk.graphql.mutations
 
 import com.expediagroup.graphql.generator.annotations.GraphQLDeprecated
 import com.expediagroup.graphql.generator.annotations.GraphQLDescription
-import com.expediagroup.graphql.generator.annotations.GraphQLIgnore
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.jdbc.selectAll
@@ -32,18 +31,14 @@ class TrackMutation {
     )
 
     @RequireAuth
-    fun loginTrackerOAuth(
-        @GraphQLIgnore
-        userId: Int,
-        input: LoginTrackerOAuthInput,
-    ): CompletableFuture<LoginTrackerOAuthPayload> {
+    fun loginTrackerOAuth(input: LoginTrackerOAuthInput): CompletableFuture<LoginTrackerOAuthPayload> {
         val tracker =
             requireNotNull(TrackerManager.getTracker(input.trackerId)) {
                 "Could not find tracker"
             }
         return future {
-            tracker.authCallback(userId, input.callbackUrl)
-            val trackerType = TrackerType(tracker, userId)
+            tracker.authCallback(input.callbackUrl)
+            val trackerType = TrackerType(tracker)
             LoginTrackerOAuthPayload(
                 input.clientMutationId,
                 trackerType.isLoggedIn,
@@ -66,18 +61,14 @@ class TrackMutation {
     )
 
     @RequireAuth
-    fun loginTrackerCredentials(
-        @GraphQLIgnore
-        userId: Int,
-        input: LoginTrackerCredentialsInput,
-    ): CompletableFuture<LoginTrackerCredentialsPayload> {
+    fun loginTrackerCredentials(input: LoginTrackerCredentialsInput): CompletableFuture<LoginTrackerCredentialsPayload> {
         val tracker =
             requireNotNull(TrackerManager.getTracker(input.trackerId)) {
                 "Could not find tracker"
             }
         return future {
-            tracker.loginImpl(userId, input.username, input.password)
-            val trackerType = TrackerType(tracker, userId)
+            tracker.loginImpl(input.username, input.password)
+            val trackerType = TrackerType(tracker)
             LoginTrackerCredentialsPayload(
                 input.clientMutationId,
                 trackerType.isLoggedIn,
@@ -98,21 +89,17 @@ class TrackMutation {
     )
 
     @RequireAuth
-    fun logoutTracker(
-        @GraphQLIgnore
-        userId: Int,
-        input: LogoutTrackerInput,
-    ): CompletableFuture<LogoutTrackerPayload> {
+    fun logoutTracker(input: LogoutTrackerInput): CompletableFuture<LogoutTrackerPayload> {
         val tracker =
             requireNotNull(TrackerManager.getTracker(input.trackerId)) {
                 "Could not find tracker"
             }
+        require(tracker.isLoggedIn) {
+            "Cannot logout of a tracker that is not logged-in"
+        }
         return future {
-            require(tracker.isLoggedIn(userId)) {
-                "Cannot logout of a tracker that is not logged-in"
-            }
-            tracker.logout(userId)
-            val trackerType = TrackerType(tracker, userId)
+            tracker.logout()
+            val trackerType = TrackerType(tracker)
             LogoutTrackerPayload(
                 input.clientMutationId,
                 trackerType.isLoggedIn,
@@ -136,16 +123,11 @@ class TrackMutation {
     )
 
     @RequireAuth
-    fun bindTrack(
-        @GraphQLIgnore
-        userId: Int,
-        input: BindTrackInput,
-    ): CompletableFuture<BindTrackPayload> {
+    fun bindTrack(input: BindTrackInput): CompletableFuture<BindTrackPayload> {
         val (clientMutationId, mangaId, trackerId, remoteId, private) = input
 
         return future {
             Track.bind(
-                userId,
                 mangaId,
                 trackerId,
                 remoteId,
@@ -156,9 +138,7 @@ class TrackMutation {
                     TrackRecordTable
                         .selectAll()
                         .where {
-                            TrackRecordTable.mangaId eq mangaId and
-                                (TrackRecordTable.trackerId eq trackerId) and
-                                (TrackRecordTable.user eq userId)
+                            TrackRecordTable.mangaId eq mangaId and (TrackRecordTable.trackerId eq trackerId)
                         }.first()
                 }
             BindTrackPayload(
@@ -180,15 +160,11 @@ class TrackMutation {
     )
 
     @RequireAuth
-    fun bindTrackRecord(
-        @GraphQLIgnore
-        userId: Int,
-        input: BindTrackRecordInput,
-    ): CompletableFuture<BindTrackRecordPayload?> {
+    fun bindTrackRecord(input: BindTrackRecordInput): CompletableFuture<BindTrackRecordPayload?> {
         val (clientMutationId, mangaId, trackRecordId) = input
 
         return future {
-            val boundTrackRecordId = Track.bindTrackRecord(userId, mangaId, trackRecordId)
+            val boundTrackRecordId = Track.bindTrackRecord(mangaId, trackRecordId)
 
             val trackRecord =
                 transaction {
@@ -213,22 +189,17 @@ class TrackMutation {
     )
 
     @RequireAuth
-    fun fetchTrack(
-        @GraphQLIgnore
-        userId: Int,
-        input: FetchTrackInput,
-    ): CompletableFuture<FetchTrackPayload> {
+    fun fetchTrack(input: FetchTrackInput): CompletableFuture<FetchTrackPayload> {
         val (clientMutationId, recordId) = input
 
         return future {
-            Track.refresh(userId, recordId)
+            Track.refresh(recordId)
             val trackRecord =
                 transaction {
                     TrackRecordTable
                         .selectAll()
                         .where {
-                            TrackRecordTable.id eq recordId and
-                                (TrackRecordTable.user eq userId)
+                            TrackRecordTable.id eq recordId
                         }.first()
                 }
             FetchTrackPayload(
@@ -251,22 +222,17 @@ class TrackMutation {
     )
 
     @RequireAuth
-    fun unbindTrack(
-        @GraphQLIgnore
-        userId: Int,
-        input: UnbindTrackInput,
-    ): CompletableFuture<UnbindTrackPayload> {
+    fun unbindTrack(input: UnbindTrackInput): CompletableFuture<UnbindTrackPayload> {
         val (clientMutationId, recordId, deleteRemoteTrack) = input
 
         return future {
-            Track.unbind(userId, recordId, deleteRemoteTrack)
+            Track.unbind(recordId, deleteRemoteTrack)
             val trackRecord =
                 transaction {
                     TrackRecordTable
                         .selectAll()
                         .where {
-                            TrackRecordTable.id eq recordId and
-                                (TrackRecordTable.user eq userId)
+                            TrackRecordTable.id eq recordId
                         }.firstOrNull()
                 }
             UnbindTrackPayload(
@@ -287,23 +253,17 @@ class TrackMutation {
     )
 
     @RequireAuth
-    fun trackProgress(
-        @GraphQLIgnore
-        userId: Int,
-        input: TrackProgressInput,
-    ): CompletableFuture<TrackProgressPayload?> {
+    fun trackProgress(input: TrackProgressInput): CompletableFuture<TrackProgressPayload?> {
         val (clientMutationId, mangaId) = input
 
         return future {
-            Track.trackChapter(userId, mangaId)
+            Track.trackChapter(mangaId)
             val trackRecords =
                 transaction {
                     TrackRecordTable
                         .selectAll()
-                        .where {
-                            TrackRecordTable.mangaId eq mangaId and
-                                (TrackRecordTable.user eq userId)
-                        }.toList()
+                        .where { TrackRecordTable.mangaId eq mangaId }
+                        .toList()
                 }
             TrackProgressPayload(
                 clientMutationId,
@@ -334,14 +294,9 @@ class TrackMutation {
     )
 
     @RequireAuth
-    fun updateTrack(
-        @GraphQLIgnore
-        userId: Int,
-        input: UpdateTrackInput,
-    ): CompletableFuture<UpdateTrackPayload> =
+    fun updateTrack(input: UpdateTrackInput): CompletableFuture<UpdateTrackPayload> =
         future {
             Track.update(
-                userId,
                 Track.UpdateInput(
                     input.recordId,
                     input.status,
@@ -359,8 +314,7 @@ class TrackMutation {
                     TrackRecordTable
                         .selectAll()
                         .where {
-                            TrackRecordTable.id eq input.recordId and
-                                (TrackRecordTable.user eq userId)
+                            TrackRecordTable.id eq input.recordId
                         }.firstOrNull()
                 }
             UpdateTrackPayload(

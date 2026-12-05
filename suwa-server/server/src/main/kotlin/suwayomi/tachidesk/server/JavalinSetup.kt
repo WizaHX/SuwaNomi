@@ -30,7 +30,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.future.future
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import org.eclipse.jetty.ee10.servlet.SessionHandler
 import org.eclipse.jetty.http.HttpCookie
@@ -308,7 +307,7 @@ object JavalinSetup {
                 )
             }
 
-            ctx.setAttribute(Attribute.TachideskUser, runBlocking { getUserFromContext(ctx) })
+            ctx.setAttribute(Attribute.TachideskUser, getUserFromContext(ctx))
             ctx.setAttribute(Attribute.TachideskBasic, credentialsValid())
         }
 
@@ -330,7 +329,7 @@ object JavalinSetup {
 
         wsBefore {
             it.onConnect { ctx ->
-                ctx.setAttribute(Attribute.TachideskUser, runBlocking { getUserFromWsContext(ctx) })
+                ctx.setAttribute(Attribute.TachideskUser, getUserFromWsContext(ctx))
             }
         }
 

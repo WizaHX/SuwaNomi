@@ -28,10 +28,7 @@ object ProtoBackupValidator {
         val missingSourceIds: List<Pair<Long, String>>,
     )
 
-    fun validate(
-        userId: Int,
-        backup: Backup,
-    ): ValidationResult {
+    fun validate(backup: Backup): ValidationResult {
         val sources = backup.getSourceMap()
 
         val missingSources =
@@ -48,7 +45,7 @@ object ProtoBackupValidator {
         val missingTrackers =
             trackers
                 .mapNotNull { TrackerManager.getTracker(it) }
-                .filter { !it.isLoggedIn(userId) }
+                .filter { !it.isLoggedIn }
                 .map { it.name }
                 .sorted()
 
@@ -62,10 +59,7 @@ object ProtoBackupValidator {
         )
     }
 
-    fun validate(
-        userId: Int,
-        sourceStream: InputStream,
-    ): ValidationResult {
+    fun validate(sourceStream: InputStream): ValidationResult {
         val backupString =
             sourceStream
                 .source()
@@ -74,6 +68,6 @@ object ProtoBackupValidator {
                 .use { it.readByteArray() }
         val backup = ProtoBackupImport.parser.decodeFromByteArray(Backup.serializer(), backupString)
 
-        return validate(userId, backup)
+        return validate(backup)
     }
 }

@@ -12,8 +12,9 @@ import io.javalin.http.HttpStatus
 import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
+import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
-import org.jetbrains.exposed.v1.jdbc.upsert
+import org.jetbrains.exposed.v1.jdbc.update
 import suwayomi.tachidesk.manga.impl.CategoryManga
 import suwayomi.tachidesk.manga.impl.Chapter
 import suwayomi.tachidesk.manga.impl.ChapterDownloadHelper
@@ -25,12 +26,11 @@ import suwayomi.tachidesk.manga.impl.sync.KoreaderSyncService
 import suwayomi.tachidesk.manga.model.dataclass.CategoryDataClass
 import suwayomi.tachidesk.manga.model.dataclass.ChapterDataClass
 import suwayomi.tachidesk.manga.model.dataclass.MangaDataClass
-import suwayomi.tachidesk.manga.model.table.ChapterUserTable
+import suwayomi.tachidesk.manga.model.table.ChapterTable
 import suwayomi.tachidesk.server.JavalinSetup.Attribute
 import suwayomi.tachidesk.server.JavalinSetup.future
 import suwayomi.tachidesk.server.JavalinSetup.getAttribute
-import suwayomi.tachidesk.server.settings.userConfig
-import suwayomi.tachidesk.server.settings.value
+import suwayomi.tachidesk.server.serverConfig
 import suwayomi.tachidesk.server.user.requireUser
 import suwayomi.tachidesk.server.user.requireUserWithBasicFallback
 import suwayomi.tachidesk.server.util.formParam
@@ -80,10 +80,10 @@ object MangaController {
                 }
             },
             behaviorOf = { ctx, mangaId, onlineFetch ->
-                val userId = ctx.getAttribute(Attribute.TachideskUser).requireUser()
+                ctx.getAttribute(Attribute.TachideskUser).requireUser()
                 ctx.future {
                     future {
-                        Manga.getMangaFull(userId, mangaId, onlineFetch)
+                        Manga.getMangaFull(mangaId, onlineFetch)
                     }.thenApply { ctx.json(it) }
                 }
             },
@@ -132,9 +132,9 @@ object MangaController {
                 }
             },
             behaviorOf = { ctx, mangaId ->
-                val userId = ctx.getAttribute(Attribute.TachideskUser).requireUser()
+                ctx.getAttribute(Attribute.TachideskUser).requireUser()
                 ctx.future {
-                    future { Library.addMangaToLibrary(userId, mangaId) }
+                    future { Library.addMangaToLibrary(mangaId) }
                         .thenApply { ctx.status(HttpStatus.OK) }
                 }
             },
@@ -155,9 +155,9 @@ object MangaController {
                 }
             },
             behaviorOf = { ctx, mangaId ->
-                val userId = ctx.getAttribute(Attribute.TachideskUser).requireUser()
+                ctx.getAttribute(Attribute.TachideskUser).requireUser()
                 ctx.future {
-                    future { Library.removeMangaFromLibrary(userId, mangaId) }
+                    future { Library.removeMangaFromLibrary(mangaId) }
                         .thenApply { ctx.status(HttpStatus.OK) }
                 }
             },
@@ -178,8 +178,8 @@ object MangaController {
                 }
             },
             behaviorOf = { ctx, mangaId ->
-                val userId = ctx.getAttribute(Attribute.TachideskUser).requireUser()
-                ctx.json(CategoryManga.getMangaCategories(userId, mangaId))
+                ctx.getAttribute(Attribute.TachideskUser).requireUser()
+                ctx.json(CategoryManga.getMangaCategories(mangaId))
             },
             withResults = {
                 json<Array<CategoryDataClass>>(HttpStatus.OK)
@@ -198,8 +198,8 @@ object MangaController {
                 }
             },
             behaviorOf = { ctx, mangaId, categoryId ->
-                val userId = ctx.getAttribute(Attribute.TachideskUser).requireUser()
-                CategoryManga.addMangaToCategory(userId, mangaId, categoryId)
+                ctx.getAttribute(Attribute.TachideskUser).requireUser()
+                CategoryManga.addMangaToCategory(mangaId, categoryId)
                 ctx.status(200)
             },
             withResults = {
@@ -219,8 +219,8 @@ object MangaController {
                 }
             },
             behaviorOf = { ctx, mangaId, categoryId ->
-                val userId = ctx.getAttribute(Attribute.TachideskUser).requireUser()
-                CategoryManga.removeMangaFromCategory(userId, mangaId, categoryId)
+                ctx.getAttribute(Attribute.TachideskUser).requireUser()
+                CategoryManga.removeMangaFromCategory(mangaId, categoryId)
                 ctx.status(200)
             },
             withResults = {
@@ -241,8 +241,8 @@ object MangaController {
                 }
             },
             behaviorOf = { ctx, mangaId, key, value ->
-                val userId = ctx.getAttribute(Attribute.TachideskUser).requireUser()
-                Manga.modifyMangaMeta(userId, mangaId, key, value)
+                ctx.getAttribute(Attribute.TachideskUser).requireUser()
+                Manga.modifyMangaMeta(mangaId, key, value)
                 ctx.status(200)
             },
             withResults = {
@@ -293,9 +293,9 @@ object MangaController {
             behaviorOf = { ctx, mangaId ->
                 ctx.future {
                     future {
-                        val userId = ctx.getAttribute(Attribute.TachideskUser).requireUser()
+                        ctx.getAttribute(Attribute.TachideskUser).requireUser()
                         val input = json.decodeFromString<Chapter.MangaChapterBatchEditInput>(ctx.body())
-                        Chapter.modifyChapters(userId, input, mangaId)
+                        Chapter.modifyChapters(input, mangaId)
                     }
                 }
             },
@@ -317,10 +317,9 @@ object MangaController {
             behaviorOf = { ctx ->
                 ctx.future {
                     future {
-                        val userId = ctx.getAttribute(Attribute.TachideskUser).requireUser()
+                        ctx.getAttribute(Attribute.TachideskUser).requireUser()
                         val input = json.decodeFromString<Chapter.ChapterBatchEditInput>(ctx.body())
                         Chapter.modifyChapters(
-                            userId,
                             Chapter.MangaChapterBatchEditInput(
                                 input.chapterIds,
                                 null,
@@ -347,19 +346,17 @@ object MangaController {
                 }
             },
             behaviorOf = { ctx, mangaId, chapterIndex ->
-                val userId = ctx.getAttribute(Attribute.TachideskUser).requireUser()
+                ctx.getAttribute(Attribute.TachideskUser).requireUser()
                 ctx.future {
                     future {
-                        var chapter = getChapterDownloadReadyByIndex(userId, chapterIndex, mangaId)
-                        val syncResult = KoreaderSyncService.checkAndPullProgress(userId, chapter.id)
+                        var chapter = getChapterDownloadReadyByIndex(chapterIndex, mangaId)
+                        val syncResult = KoreaderSyncService.checkAndPullProgress(chapter.id)
 
                         if (syncResult != null) {
                             if (syncResult.shouldUpdate) {
                                 // Update DB for SILENT and RECEIVE
                                 transaction {
-                                    ChapterUserTable.upsert(ChapterUserTable.chapter, ChapterUserTable.user) {
-                                        it[user] = userId
-                                        it[ChapterUserTable.chapter] = chapter.id
+                                    ChapterTable.update({ ChapterTable.id eq chapter.id }) {
                                         it[lastPageRead] = syncResult.pageRead
                                         it[lastReadAt] = syncResult.timestamp
                                     }
@@ -398,12 +395,12 @@ object MangaController {
                 }
             },
             behaviorOf = { ctx, mangaId, chapterIndex, read, bookmarked, markPrevRead, lastPageRead ->
-                val userId = ctx.getAttribute(Attribute.TachideskUser).requireUser()
-                val chapterId = Chapter.modifyChapter(userId, mangaId, chapterIndex, read, bookmarked, markPrevRead, lastPageRead)
+                ctx.getAttribute(Attribute.TachideskUser).requireUser()
+                val chapterId = Chapter.modifyChapter(mangaId, chapterIndex, read, bookmarked, markPrevRead, lastPageRead)
 
                 // Sync with KoreaderSync when progress is updated
                 if (lastPageRead != null || read == true) {
-                    GlobalScope.launch { KoreaderSyncService.pushProgress(userId, chapterId) }
+                    GlobalScope.launch { KoreaderSyncService.pushProgress(chapterId) }
                 }
 
                 ctx.status(200)
@@ -427,8 +424,8 @@ object MangaController {
             behaviorOf = { ctx, mangaId, chapterIndex ->
                 ctx.future {
                     future {
-                        val userId = ctx.getAttribute(Attribute.TachideskUser).requireUser()
-                        Chapter.deleteChapter(userId, mangaId, chapterIndex)
+                        ctx.getAttribute(Attribute.TachideskUser).requireUser()
+                        Chapter.deleteChapter(mangaId, chapterIndex)
 
                         ctx.status(200)
                     }
@@ -454,8 +451,8 @@ object MangaController {
                 }
             },
             behaviorOf = { ctx, mangaId, chapterIndex, key, value ->
-                val userId = ctx.getAttribute(Attribute.TachideskUser).requireUser()
-                Chapter.modifyChapterMeta(userId, mangaId, chapterIndex, key, value)
+                ctx.getAttribute(Attribute.TachideskUser).requireUser()
+                Chapter.modifyChapterMeta(mangaId, chapterIndex, key, value)
 
                 ctx.status(200)
             },
@@ -483,16 +480,15 @@ object MangaController {
                 }
             },
             behaviorOf = { ctx, mangaId, chapterIndex, index, updateProgress, format, opds ->
-                val userId =
-                    if (opds == true) {
-                        ctx.getAttribute(Attribute.TachideskUser).requireUserWithBasicFallback(ctx)
-                    } else {
-                        ctx.getAttribute(Attribute.TachideskUser).requireUser()
-                    }
+                if (opds == true) {
+                    ctx.getAttribute(Attribute.TachideskUser).requireUserWithBasicFallback(ctx)
+                } else {
+                    ctx.getAttribute(Attribute.TachideskUser).requireUser()
+                }
+
                 ctx.future {
                     future {
                         Page.getPageImageServe(
-                            userId = userId,
                             mangaId = mangaId,
                             chapterIndex = chapterIndex,
                             index = index,
@@ -505,10 +501,10 @@ object MangaController {
                         ctx.result(it.first)
 
                         if (updateProgress == true) {
-                            val chapterId = Chapter.updateChapterProgress(userId, mangaId, chapterIndex, pageNo = index)
+                            val chapterId = Chapter.updateChapterProgress(mangaId, chapterIndex, pageNo = index)
                             // Sync progress with KoreaderSync if chapter update was successful
                             if (chapterId != -1) {
-                                GlobalScope.launch { KoreaderSyncService.pushProgress(userId, chapterId) }
+                                GlobalScope.launch { KoreaderSyncService.pushProgress(chapterId) }
                             }
                         }
                     }
@@ -531,9 +527,9 @@ object MangaController {
                 }
             },
             behaviorOf = { ctx, chapterId, markAsRead ->
-                val userId = ctx.getAttribute(Attribute.TachideskUser).requireUser()
+                ctx.getAttribute(Attribute.TachideskUser).requireUser()
                 ctx.disableCompression()
-                val contentType = userConfig.opdsCbzMimetype.value(userId).mediaType
+                val contentType = serverConfig.opdsCbzMimetype.value.mediaType
                 if (ctx.method() == HandlerType.HEAD) {
                     ctx.future {
                         future { ChapterDownloadHelper.getCbzMetadataForDownload(chapterId) }
@@ -547,7 +543,7 @@ object MangaController {
                 } else {
                     val shouldMarkAsRead = markAsRead ?: false
                     ctx.future {
-                        future { ChapterDownloadHelper.getCbzForDownload(userId, chapterId, shouldMarkAsRead) }
+                        future { ChapterDownloadHelper.getCbzForDownload(chapterId, shouldMarkAsRead) }
                             .thenApply { (inputStream, fileName, fileSize) ->
                                 ctx.header("Content-Type", contentType)
                                 ctx.header("Content-Disposition", "attachment; filename=\"$fileName\"")

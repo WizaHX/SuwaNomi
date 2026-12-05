@@ -42,10 +42,10 @@ object UpdateController {
                 }
             },
             behaviorOf = { ctx, pageNum ->
-                val userId = ctx.getAttribute(Attribute.TachideskUser).requireUser()
+                ctx.getAttribute(Attribute.TachideskUser).requireUser()
                 ctx.future {
                     future {
-                        Chapter.getRecentChapters(userId, pageNum)
+                        Chapter.getRecentChapters(pageNum)
                     }.thenApply { ctx.json(it) }
                 }
             },
@@ -70,21 +70,19 @@ object UpdateController {
                 }
             },
             behaviorOf = { ctx, categoryId ->
-                val userId = ctx.getAttribute(Attribute.TachideskUser).requireUser()
+                ctx.getAttribute(Attribute.TachideskUser).requireUser()
                 val updater = Injekt.get<IUpdater>()
                 if (categoryId == null) {
                     logger.info { "Adding Library to Update Queue" }
                     updater.addCategoriesToUpdateQueue(
-                        userId,
-                        Category.getCategoryList(userId),
+                        Category.getCategoryList(),
                         clear = true,
                         forceAll = false,
                     )
                 } else {
-                    val category = Category.getCategoryById(userId, categoryId)
+                    val category = Category.getCategoryById(categoryId)
                     if (category != null) {
                         updater.addCategoriesToUpdateQueue(
-                            userId,
                             listOf(category),
                             clear = true,
                             forceAll = true,

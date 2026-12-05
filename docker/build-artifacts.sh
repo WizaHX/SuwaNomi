@@ -16,4 +16,4 @@ pnpm exec tsx tools/scripts/setupEnvFiles.ts
 pnpm exec vite build
 rm -rf "$project_dir/.docker-build/webui"
 cp -R build "$project_dir/.docker-build/webui"
-printf 'r%s\n' "$(git rev-list HEAD --count)" > "$project_dir/.docker-build/webui/revision"
+printf 'r3518-suwanomi-%s\n' "$(git rev-parse --short=12 HEAD)" > "$project_dir/.docker-build/webui/revision"

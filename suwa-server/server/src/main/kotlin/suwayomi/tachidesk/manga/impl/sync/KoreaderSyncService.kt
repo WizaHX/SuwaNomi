@@ -18,18 +18,15 @@ import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.transactions.suspendTransaction
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
-import org.jetbrains.exposed.v1.jdbc.upsert
+import org.jetbrains.exposed.v1.jdbc.update
 import suwayomi.tachidesk.graphql.types.KoSyncStatusPayload
 import suwayomi.tachidesk.graphql.types.KoreaderSyncChecksumMethod
 import suwayomi.tachidesk.graphql.types.KoreaderSyncConflictStrategy
 import suwayomi.tachidesk.manga.impl.ChapterDownloadHelper
 import suwayomi.tachidesk.manga.impl.util.KoreaderHelper
 import suwayomi.tachidesk.manga.model.table.ChapterTable
-import suwayomi.tachidesk.manga.model.table.ChapterUserTable
 import suwayomi.tachidesk.manga.model.table.MangaTable
-import suwayomi.tachidesk.manga.model.table.getWithUserData
-import suwayomi.tachidesk.server.settings.userConfig
-import suwayomi.tachidesk.server.settings.value
+import suwayomi.tachidesk.server.serverConfig
 import suwayomi.tachidesk.server.util.Platform
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
@@ -39,21 +36,14 @@ import java.util.UUID
 import kotlin.math.abs
 
 object KoreaderSyncService {
-    private val logger = KotlinLogging.logger {}
-
-    // Per-user connection credentials are stored in SharedPreferences keyed by user id (not in the per-user settings
-    // store, since they are account secrets rather than user preferences).
     private val preferences = Injekt.get<Application>().getSharedPreferences("koreader_sync", Context.MODE_PRIVATE)
+
     private const val SERVER_ADDRESS_KEY = "server_address"
     private const val USERNAME_KEY = "username"
     private const val USERKEY_KEY = "user_key"
     private const val DEVICE_ID_KEY = "client_id"
 
-    private fun key(
-        base: String,
-        userId: Int,
-    ) = "${base}_$userId"
-
+    private val logger = KotlinLogging.logger {}
     private val network: NetworkHelper by injectLazy()
     private val json: Json by injectLazy()
     private val jsonMapper: JsonMapper by injectLazy()
@@ -109,8 +99,8 @@ object KoreaderSyncService {
             .apply(block)
             .build()
 
-    private suspend fun getOrGenerateDeviceId(userId: Int): String {
-        var deviceId = preferences.getString(key(DEVICE_ID_KEY, userId), "")!!
+    private suspend fun getOrGenerateDeviceId(): String {
+        var deviceId = preferences.getString(DEVICE_ID_KEY, "")!!
 
         if (deviceId.isBlank()) {
             deviceId =
@@ -119,32 +109,28 @@ object KoreaderSyncService {
                     .toString()
                     .replace("-", "")
                     .uppercase()
-            logger.info { "[KOSYNC] Generated new KOSync Device ID for user $userId: $deviceId" }
-            preferences.edit().putString(key(DEVICE_ID_KEY, userId), deviceId).apply()
+            logger.info { "[KOSYNC] Generated new KOSync Device ID: $deviceId" }
+            preferences.edit().putString(DEVICE_ID_KEY, deviceId).apply()
         }
         return deviceId
     }
 
-    private suspend fun getOrGenerateChapterHash(
-        userId: Int,
-        chapterId: Int,
-    ): String? {
+    private suspend fun getOrGenerateChapterHash(chapterId: Int): String? {
         return suspendTransaction {
             val chapterRow =
                 ChapterTable
-                    .getWithUserData(userId)
-                    .select(ChapterUserTable.koreaderHash, ChapterTable.manga, ChapterUserTable.isDownloaded)
+                    .select(ChapterTable.koreaderHash, ChapterTable.manga, ChapterTable.isDownloaded)
                     .where { ChapterTable.id eq chapterId }
                     .firstOrNull() ?: return@suspendTransaction null
 
-            val existingHash = chapterRow[ChapterUserTable.koreaderHash]
+            val existingHash = chapterRow[ChapterTable.koreaderHash]
             if (!existingHash.isNullOrBlank()) {
                 return@suspendTransaction existingHash
             }
 
             val mangaId = chapterRow[ChapterTable.manga].value
-            val isDownloaded = chapterRow[ChapterUserTable.isDownloaded]
-            val checksumMethod = userConfig.koreaderSyncChecksumMethod.value(userId)
+            val isDownloaded = chapterRow[ChapterTable.isDownloaded]
+            val checksumMethod = serverConfig.koreaderSyncChecksumMethod.value
 
             val newHash =
                 when (checksumMethod) {
@@ -193,9 +179,7 @@ object KoreaderSyncService {
                 }
 
             if (newHash != null) {
-                ChapterUserTable.upsert(ChapterUserTable.chapter, ChapterUserTable.user) {
-                    it[user] = userId
-                    it[chapter] = chapterId
+                ChapterTable.update({ ChapterTable.id eq chapterId }) {
                     it[koreaderHash] = newHash
                 }
                 logger.info { "[KOSYNC HASH] Generated and saved new hash for chapterId=$chapterId" }
@@ -271,40 +255,32 @@ object KoreaderSyncService {
         }
     }
 
-    private fun getCredentials(userId: Int): Triple<String, String, String> {
-        val serverAddress = preferences.getString(key(SERVER_ADDRESS_KEY, userId), "https://sync.koreader.rocks/")!!
-        val username = preferences.getString(key(USERNAME_KEY, userId), "")!!
-        val userkey = preferences.getString(key(USERKEY_KEY, userId), "")!!
+    private fun getCredentials(): Triple<String, String, String> {
+        val serverAddress = preferences.getString(SERVER_ADDRESS_KEY, "https://sync.koreader.rocks/")!!
+        val username = preferences.getString(USERNAME_KEY, "")!!
+        val userkey = preferences.getString(USERKEY_KEY, "")!!
 
         return Triple(serverAddress, username, userkey)
     }
 
     private fun setCredentials(
-        userId: Int,
         serverAddress: String,
         username: String,
         userkey: String,
     ) {
         preferences
             .edit()
-            .putString(key(SERVER_ADDRESS_KEY, userId), serverAddress)
-            .putString(key(USERNAME_KEY, userId), username)
-            .putString(key(USERKEY_KEY, userId), userkey)
+            .putString(SERVER_ADDRESS_KEY, serverAddress)
+            .putString(USERNAME_KEY, username)
+            .putString(USERKEY_KEY, userkey)
             .apply()
     }
 
-    private fun clearCredentials(userId: Int) {
-        preferences
-            .edit()
-            .remove(key(SERVER_ADDRESS_KEY, userId))
-            .remove(key(USERNAME_KEY, userId))
-            .remove(key(USERKEY_KEY, userId))
-            .remove(key(DEVICE_ID_KEY, userId))
-            .apply()
+    private fun clearCredentials() {
+        preferences.edit().clear().apply()
     }
 
     suspend fun connect(
-        userId: Int,
         serverAddress: String,
         username: String,
         password: String,
@@ -313,7 +289,7 @@ object KoreaderSyncService {
         val authResult = authorize(serverAddress, username, userkey)
 
         if (authResult.success) {
-            setCredentials(userId, serverAddress, username, userkey)
+            setCredentials(serverAddress, username, userkey)
             return ConnectResult(
                 "Login successful.",
                 KoSyncStatusPayload(isLoggedIn = true, serverAddress = serverAddress, username = username),
@@ -324,7 +300,7 @@ object KoreaderSyncService {
             logger.info { "[KOSYNC CONNECT] Authorization failed, attempting to register new user." }
             val registerResult = register(serverAddress, username, userkey)
             return if (registerResult.success) {
-                setCredentials(userId, serverAddress, username, userkey)
+                setCredentials(serverAddress, username, userkey)
                 ConnectResult(
                     "Registration successful.",
                     KoSyncStatusPayload(isLoggedIn = true, serverAddress = serverAddress, username = username),
@@ -343,12 +319,12 @@ object KoreaderSyncService {
         )
     }
 
-    fun logout(userId: Int) {
-        clearCredentials(userId)
+    fun logout() {
+        clearCredentials()
     }
 
-    suspend fun getStatus(userId: Int): KoSyncStatusPayload {
-        val (serverAddress, username, userkey) = getCredentials(userId)
+    suspend fun getStatus(): KoSyncStatusPayload {
+        val (serverAddress, username, userkey) = getCredentials()
 
         if (username.isBlank() || userkey.isBlank()) {
             return KoSyncStatusPayload(isLoggedIn = false, serverAddress = null, username = null)
@@ -363,12 +339,9 @@ object KoreaderSyncService {
         }
     }
 
-    suspend fun pushProgress(
-        userId: Int,
-        chapterId: Int,
-    ) {
-        val forwardStrategy = userConfig.koreaderSyncStrategyForward.value(userId)
-        val backwardStrategy = userConfig.koreaderSyncStrategyBackward.value(userId)
+    suspend fun pushProgress(chapterId: Int) {
+        val forwardStrategy = serverConfig.koreaderSyncStrategyForward.value
+        val backwardStrategy = serverConfig.koreaderSyncStrategyBackward.value
 
         // if both directions keep remote, is in receive-only mode, so don't push.
         if (forwardStrategy == KoreaderSyncConflictStrategy.KEEP_REMOTE &&
@@ -377,10 +350,10 @@ object KoreaderSyncService {
             return
         }
 
-        val (serverAddress, username, userkey) = getCredentials(userId)
+        val (serverAddress, username, userkey) = getCredentials()
         if (serverAddress.isBlank() || username.isBlank() || userkey.isBlank()) return
 
-        val chapterHash = getOrGenerateChapterHash(userId, chapterId)
+        val chapterHash = getOrGenerateChapterHash(chapterId)
         if (chapterHash.isNullOrBlank()) {
             logger.info { "[KOSYNC PUSH] Aborted for chapterId=$chapterId: No hash." }
             return
@@ -389,13 +362,12 @@ object KoreaderSyncService {
         val chapterInfo =
             transaction {
                 ChapterTable
-                    .getWithUserData(userId)
-                    .select(ChapterUserTable.lastPageRead, ChapterTable.pageCount)
+                    .select(ChapterTable.lastPageRead, ChapterTable.pageCount)
                     .where { ChapterTable.id eq chapterId }
                     .firstOrNull()
                     ?.let {
                         object {
-                            val lastPageRead = it[ChapterUserTable.lastPageRead]
+                            val lastPageRead = it[ChapterTable.lastPageRead]
                             val pageCount = it[ChapterTable.pageCount]
                         }
                     }
@@ -407,7 +379,7 @@ object KoreaderSyncService {
         }
 
         try {
-            val deviceId = getOrGenerateDeviceId(userId)
+            val deviceId = getOrGenerateDeviceId()
             val payload =
                 KoreaderProgressPayload(
                     document = chapterHash,
@@ -441,12 +413,9 @@ object KoreaderSyncService {
         }
     }
 
-    suspend fun checkAndPullProgress(
-        userId: Int,
-        chapterId: Int,
-    ): SyncResult? {
-        val forwardStrategy = userConfig.koreaderSyncStrategyForward.value(userId)
-        val backwardStrategy = userConfig.koreaderSyncStrategyBackward.value(userId)
+    suspend fun checkAndPullProgress(chapterId: Int): SyncResult? {
+        val forwardStrategy = serverConfig.koreaderSyncStrategyForward.value
+        val backwardStrategy = serverConfig.koreaderSyncStrategyBackward.value
 
         // Skip remote fetch if both directions disabled OR both keep local (no remote data needed)
         if ((forwardStrategy == KoreaderSyncConflictStrategy.DISABLED && backwardStrategy == KoreaderSyncConflictStrategy.DISABLED) ||
@@ -455,10 +424,10 @@ object KoreaderSyncService {
             return null
         }
 
-        val (serverAddress, username, userkey) = getCredentials(userId)
+        val (serverAddress, username, userkey) = getCredentials()
         if (serverAddress.isBlank() || username.isBlank() || userkey.isBlank()) return null
 
-        val chapterHash = getOrGenerateChapterHash(userId, chapterId)
+        val chapterHash = getOrGenerateChapterHash(chapterId)
         if (chapterHash.isNullOrBlank()) {
             logger.debug { "[KOSYNC PULL] Aborted for chapterId=$chapterId: No hash." }
             return null
@@ -487,14 +456,13 @@ object KoreaderSyncService {
                     val localProgress =
                         transaction {
                             ChapterTable
-                                .getWithUserData(userId)
-                                .select(ChapterUserTable.lastReadAt, ChapterUserTable.lastPageRead, ChapterTable.pageCount)
+                                .select(ChapterTable.lastReadAt, ChapterTable.lastPageRead, ChapterTable.pageCount)
                                 .where { ChapterTable.id eq chapterId }
                                 .firstOrNull()
                                 ?.let {
                                     object {
-                                        val lastReadAt = it[ChapterUserTable.lastReadAt]
-                                        val lastPageRead = it[ChapterUserTable.lastPageRead]
+                                        val lastReadAt = it[ChapterTable.lastReadAt]
+                                        val lastPageRead = it[ChapterTable.lastPageRead]
                                         val pageCount = it[ChapterTable.pageCount]
                                     }
                                 }
@@ -515,7 +483,7 @@ object KoreaderSyncService {
                         val percentageDifference = abs(localPercentage - (progressResponse.percentage ?: 0f))
 
                         // Progress is within tolerance, no sync needed
-                        if (percentageDifference < userConfig.koreaderSyncPercentageTolerance.value(userId)) {
+                        if (percentageDifference < serverConfig.koreaderSyncPercentageTolerance.value) {
                             return null
                         }
 

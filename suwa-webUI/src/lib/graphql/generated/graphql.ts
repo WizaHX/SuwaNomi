@@ -72,7 +72,6 @@ export type CategoryBaseFieldsFragment = {
     name: string;
     default: boolean;
     order: number;
-    isDefaultCategory: boolean;
 };
 
 export type CategoryLibraryFieldsFragment = {
@@ -81,7 +80,6 @@ export type CategoryLibraryFieldsFragment = {
     name: string;
     default: boolean;
     order: number;
-    isDefaultCategory: boolean;
     meta: Array<{ __typename: 'CategoryMetaType'; categoryId: number; key: string; value: string }>;
     mangas: { __typename: 'MangaNodeList'; totalCount: number };
 };
@@ -94,7 +92,6 @@ export type CategorySettingFieldsFragment = {
     name: string;
     default: boolean;
     order: number;
-    isDefaultCategory: boolean;
 };
 
 export type CreateCategoryMutationVariables = Exact<{
@@ -113,7 +110,6 @@ export type CreateCategoryMutation = {
             name: string;
             default: boolean;
             order: number;
-            isDefaultCategory: boolean;
         };
     } | null;
 };
@@ -235,14 +231,7 @@ export type GetCategoriesBaseQuery = {
     categories: {
         __typename: 'CategoryNodeList';
         totalCount: number;
-        nodes: Array<{
-            __typename: 'CategoryType';
-            id: number;
-            name: string;
-            default: boolean;
-            order: number;
-            isDefaultCategory: boolean;
-        }>;
+        nodes: Array<{ __typename: 'CategoryType'; id: number; name: string; default: boolean; order: number }>;
         pageInfo: {
             __typename: 'PageInfo';
             endCursor: string | null;
@@ -275,7 +264,6 @@ export type GetCategoriesLibraryQuery = {
             name: string;
             default: boolean;
             order: number;
-            isDefaultCategory: boolean;
             meta: Array<{ __typename: 'CategoryMetaType'; categoryId: number; key: string; value: string }>;
             mangas: { __typename: 'MangaNodeList'; totalCount: number };
         }>;
@@ -313,7 +301,6 @@ export type GetCategoriesSettingsQuery = {
             name: string;
             default: boolean;
             order: number;
-            isDefaultCategory: boolean;
         }>;
         pageInfo: {
             __typename: 'PageInfo';

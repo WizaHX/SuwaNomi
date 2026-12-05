@@ -134,11 +134,11 @@ enum class CategoryJobStatus {
 
 class MangaUpdateType(
     @get:GraphQLIgnore
-    val mangaId: Int,
+    val manga: MangaType,
     val status: MangaJobStatus,
 ) {
     constructor(job: UpdateJob) : this(
-        job.manga.id,
+        MangaType(job.manga),
         when (job.status) {
             JobStatus.PENDING -> MangaJobStatus.PENDING
             JobStatus.RUNNING -> MangaJobStatus.RUNNING
@@ -152,10 +152,10 @@ class MangaUpdateType(
         // Clearing the data loader cache here everytime should be fine, because a manga gets sent only once for each status
         val clearCache = status === MangaJobStatus.COMPLETE || status === MangaJobStatus.FAILED
         if (clearCache) {
-            MangaType.clearCacheFor(mangaId, dataFetchingEnvironment)
+            MangaType.clearCacheFor(manga.id, dataFetchingEnvironment)
         }
 
-        return dataFetchingEnvironment.getValueFromDataLoader("MangaDataLoader", mangaId)
+        return dataFetchingEnvironment.getValueFromDataLoader("MangaDataLoader", manga.id)
     }
 }
 

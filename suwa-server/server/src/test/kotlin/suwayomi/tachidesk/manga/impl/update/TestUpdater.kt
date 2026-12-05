@@ -35,19 +35,14 @@ class TestUpdater : IUpdater {
     }
 
     override fun addCategoriesToUpdateQueue(
-        userId: Int,
         categories: List<CategoryDataClass>,
         clear: Boolean?,
         forceAll: Boolean,
-        automatedUpdate: Boolean,
     ) {
         TODO("Not yet implemented")
     }
 
-    override fun addMangasToQueue(
-        mangas: List<MangaDataClass>,
-        userId: Int?,
-    ) {
+    override fun addMangasToQueue(mangas: List<MangaDataClass>) {
         TODO("Not yet implemented")
     }
 

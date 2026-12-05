@@ -25,14 +25,14 @@ import { SearchParam } from '@/base/Base.types.ts';
 import { SplashScreen } from '@/features/authentication/components/SplashScreen.tsx';
 import { ServerAddressSetting } from '@/features/settings/components/ServerAddressSetting.tsx';
 
-export const LoginPage = ({ redirect = true }: { redirect?: boolean }) => {
+export const LoginPage = () => {
     const theme = useTheme();
     const { t } = useLingui();
     const { setOverride } = useNavBarContext();
     const navigate = useNavigate();
     const isAuthenticated = AuthManager.useIsAuthenticated();
 
-    const [redirectTarget] = useQueryParam(SearchParam.REDIRECT, StringParam);
+    const [redirect] = useQueryParam(SearchParam.REDIRECT, StringParam);
     const [loginUser, { loading: isLoading }] = requestManager.useLoginUser();
 
     const [username, setUsername] = useState('');
@@ -45,9 +45,7 @@ export const LoginPage = ({ redirect = true }: { redirect?: boolean }) => {
             if (data) {
                 AuthManager.setTokens(data.login.accessToken, data.login.refreshToken);
                 requestManager.processQueues();
-                if (redirect) {
-                    navigate(redirectTarget ?? AppRoutes.root.path);
-                }
+                navigate(redirect ?? AppRoutes.root.path);
             }
         } catch (e) {
             makeToast(t`Could not log in to Suwayomi`, 'error', getErrorMessage(e));

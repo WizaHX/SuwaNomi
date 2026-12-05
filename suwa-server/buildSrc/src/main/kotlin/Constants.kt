@@ -9,17 +9,17 @@ import java.io.BufferedReader
 
 const val MainClass = "suwayomi.tachidesk.MainKt"
 
-// should be bumped with each stable release
-val getTachideskVersion = { "v2.4.${getCommitCount()}" }
+// Upstream stable baseline. Update when rebasing the server onto a new stable release.
+val getTachideskVersion = { "v2.4.2373" }
 
 val webUIRevisionTag = "r3518"
 
 val webviewJbrRelease = "jbr-release-25.0.4b508.27"
 
-private val getCommitCount = {
+private val getCommit = {
     runCatching {
         ProcessBuilder()
-            .command("git", "rev-list", "HEAD", "--count")
+            .command("git", "rev-parse", "--short=12", "HEAD")
             .start()
             .let { process ->
                 process.waitFor()
@@ -27,11 +27,12 @@ private val getCommitCount = {
                     it.bufferedReader().use(BufferedReader::readText)
                 }
                 process.destroy()
-                output.trim()
+                output.trim().ifBlank { "unknown" }
             }
-    }.getOrDefault("0")
+    }.getOrDefault("unknown")
 }
 
-// counts commits on the current checked out branch
-val getTachideskRevision = { "r${getCommitCount()}" }
+// Identify the custom build independently of the upstream release number.
+val getSuwaNomiRevision = { getCommit() }
+val getTachideskRevision = { "r2373" }
 

@@ -31,8 +31,8 @@ object CategoryController {
                 }
             },
             behaviorOf = { ctx ->
-                val userId = ctx.getAttribute(Attribute.TachideskUser).requireUser()
-                ctx.json(Category.getCategoryList(userId))
+                ctx.getAttribute(Attribute.TachideskUser).requireUser()
+                ctx.json(Category.getCategoryList())
             },
             withResults = {
                 json<Array<CategoryDataClass>>(HttpStatus.OK)
@@ -50,8 +50,8 @@ object CategoryController {
                 }
             },
             behaviorOf = { ctx, name ->
-                val userId = ctx.getAttribute(Attribute.TachideskUser).requireUser()
-                if (Category.createCategory(userId, name) != -1) {
+                ctx.getAttribute(Attribute.TachideskUser).requireUser()
+                if (Category.createCategory(name) != -1) {
                     ctx.status(200)
                 } else {
                     ctx.status(HttpStatus.BAD_REQUEST)
@@ -78,8 +78,8 @@ object CategoryController {
                 }
             },
             behaviorOf = { ctx, categoryId, name, isDefault, includeInUpdate, includeInDownload ->
-                val userId = ctx.getAttribute(Attribute.TachideskUser).requireUser()
-                Category.updateCategory(userId, categoryId, name, isDefault, includeInUpdate, includeInDownload)
+                ctx.getAttribute(Attribute.TachideskUser).requireUser()
+                Category.updateCategory(categoryId, name, isDefault, includeInUpdate, includeInDownload)
                 ctx.status(200)
             },
             withResults = {
@@ -98,8 +98,8 @@ object CategoryController {
                 }
             },
             behaviorOf = { ctx, categoryId ->
-                val userId = ctx.getAttribute(Attribute.TachideskUser).requireUser()
-                Category.removeCategory(userId, categoryId)
+                ctx.getAttribute(Attribute.TachideskUser).requireUser()
+                Category.removeCategory(categoryId)
                 ctx.status(200)
             },
             withResults = {
@@ -118,8 +118,8 @@ object CategoryController {
                 }
             },
             behaviorOf = { ctx, categoryId ->
-                val userId = ctx.getAttribute(Attribute.TachideskUser).requireUser()
-                ctx.json(CategoryManga.getCategoryMangaList(userId, categoryId))
+                ctx.getAttribute(Attribute.TachideskUser).requireUser()
+                ctx.json(CategoryManga.getCategoryMangaList(categoryId))
             },
             withResults = {
                 json<Array<MangaDataClass>>(HttpStatus.OK)
@@ -138,8 +138,8 @@ object CategoryController {
                 }
             },
             behaviorOf = { ctx, from, to ->
-                val userId = ctx.getAttribute(Attribute.TachideskUser).requireUser()
-                Category.reorderCategory(userId, from, to)
+                ctx.getAttribute(Attribute.TachideskUser).requireUser()
+                Category.reorderCategory(from, to)
                 ctx.status(200)
             },
             withResults = {
@@ -160,8 +160,8 @@ object CategoryController {
                 }
             },
             behaviorOf = { ctx, categoryId, key, value ->
-                val userId = ctx.getAttribute(Attribute.TachideskUser).requireUser()
-                Category.modifyMeta(userId, categoryId, key, value)
+                ctx.getAttribute(Attribute.TachideskUser).requireUser()
+                Category.modifyMeta(categoryId, key, value)
                 ctx.status(200)
             },
             withResults = {

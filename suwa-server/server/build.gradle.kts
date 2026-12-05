@@ -107,7 +107,6 @@ dependencies {
 
     implementation(libs.cronUtils)
 
-    implementation(libs.bcrypt)
     implementation(libs.jwt)
 
     compileOnly(libs.kte)
@@ -150,10 +149,10 @@ buildConfig {
 
     fun quoteWrap(obj: Any): String = """"$obj""""
 
-    buildConfigField("String", "NAME", quoteWrap(rootProject.name))
+    buildConfigField("String", "NAME", quoteWrap("SuwaNomi (${getSuwaNomiRevision()})"))
     buildConfigField("String", "VERSION", quoteWrap(getTachideskVersion()))
     buildConfigField("String", "REVISION", quoteWrap(getTachideskRevision()))
-    buildConfigField("String", "BUILD_TYPE", quoteWrap(if (System.getenv("ProductBuildType") == "Stable") "Stable" else "Preview"))
+    buildConfigField("String", "BUILD_TYPE", quoteWrap("Stable"))
     buildConfigField("long", "BUILD_TIME", Instant.now().epochSecond.toString())
 
     buildConfigField("String", "WEBUI_TAG", quoteWrap(webUIRevisionTag))
@@ -206,16 +205,6 @@ tasks {
         testLogging {
             showStandardStreams = true
             events("passed", "skipped", "failed")
-        }
-        listOf(
-            "testDatabaseType" to "databaseType",
-            "testDatabaseUrl" to "databaseUrl",
-            "testDatabaseUsername" to "databaseUsername",
-            "testDatabasePassword" to "databasePassword",
-        ).forEach { (gradleProp, configProp) ->
-            project.findProperty(gradleProp)?.let {
-                systemProperty("suwayomi.tachidesk.config.server.$configProp", it)
-            }
         }
     }
 
@@ -273,7 +262,6 @@ tasks {
 
     runKtlintCheckOverMainSourceSet {
         mustRunAfter(generateJte)
-        mustRunAfter(":server:server-config-generate:generateSettings")
     }
 
     compileKotlin {

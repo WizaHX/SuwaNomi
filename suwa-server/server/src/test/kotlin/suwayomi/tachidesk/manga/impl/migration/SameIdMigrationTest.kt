@@ -15,14 +15,11 @@ import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.jetbrains.exposed.v1.jdbc.update
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
-import suwayomi.tachidesk.global.model.table.UserAccountTable
 import suwayomi.tachidesk.manga.impl.util.source.GetSource
 import suwayomi.tachidesk.manga.impl.util.source.StubSource
 import suwayomi.tachidesk.manga.model.table.ChapterTable
-import suwayomi.tachidesk.manga.model.table.ChapterUserTable
 import suwayomi.tachidesk.manga.model.table.MangaMetaTable
 import suwayomi.tachidesk.manga.model.table.MangaTable
-import suwayomi.tachidesk.manga.model.table.MangaUserTable
 import suwayomi.tachidesk.test.ApplicationTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -64,7 +61,6 @@ class SameIdMigrationTest : ApplicationTest() {
         mangaId: Int,
         label: String,
         number: Float,
-        userId: Int = 1,
     ): Int =
         transaction {
             val id =
@@ -78,15 +74,12 @@ class SameIdMigrationTest : ApplicationTest() {
                         it[isDownloaded] = true
                         it[pageCount] = 20
                     }.value
-            ChapterUserTable.insert {
-                it[chapter] = id
-                it[user] = userId
+            ChapterTable.update({ ChapterTable.id eq id }) {
                 it[isRead] = true
                 it[isBookmarked] = true
                 it[lastReadAt] = 1700000000L
                 it[lastPageRead] = 17
                 it[isDownloaded] = true
-                it[isDownloadRequested] = true
             }
             id
         }
@@ -109,38 +102,21 @@ class SameIdMigrationTest : ApplicationTest() {
         )
 
     @Test
-    fun `replaces source keeps ID preferences and per-user read cutoff`() =
+    fun `replaces source keeps ID preferences and read cutoff`() =
         runTest {
             val old = manga("original", 1001L)
             val target = manga("destination", 1002L)
-            val matched = chapter(old, "Chapter 1", 1f)
+            chapter(old, "Chapter 1", 1f)
             chapter(old, "Removed special", -1f)
-            val secondUser =
-                transaction {
-                    UserAccountTable
-                        .insertAndGetId {
-                            it[username] = "migration-reader"
-                            it[password] = "unused"
-                        }.value
-                }
             transaction {
-                MangaUserTable.insert {
-                    it[manga] = old
-                    it[user] = 1
+                MangaTable.update({ MangaTable.id eq old }) {
                     it[inLibrary] = true
                     it[viewer] = 3
                 }
                 MangaMetaTable.insert {
                     it[ref] = old
-                    it[user] = 1
                     it[key] = "reader-setting"
                     it[value] = "keep"
-                }
-                ChapterUserTable.insert {
-                    it[chapter] = matched
-                    it[user] = secondUser
-                    it[lastReadAt] = 1700000010L
-                    it[isRead] = false
                 }
             }
             var cleaned = false
@@ -163,7 +139,7 @@ class SameIdMigrationTest : ApplicationTest() {
                 assertEquals("/destination", row[MangaTable.url])
                 assertEquals("New title", row[MangaTable.title])
                 assertFalse(MangaTable.selectAll().where { MangaTable.id eq target }.any())
-                assertEquals(3, MangaUserTable.selectAll().where { MangaUserTable.manga eq old }.single()[MangaUserTable.viewer])
+                assertEquals(3, MangaTable.selectAll().where { MangaTable.id eq old }.single()[MangaTable.viewer])
                 assertEquals("keep", MangaMetaTable.selectAll().single()[MangaMetaTable.value])
                 val chapters = ChapterTable.selectAll().where { ChapterTable.manga eq old }.toList()
                 assertEquals(2, chapters.size)
@@ -174,13 +150,12 @@ class SameIdMigrationTest : ApplicationTest() {
                     },
                 )
                 val newId = chapters.single { it[ChapterTable.name] == "Chapter 1" }[ChapterTable.id]
-                val states = ChapterUserTable.selectAll().where { ChapterUserTable.chapter eq newId }.toList()
+                val states = ChapterTable.selectAll().where { ChapterTable.id eq newId }.toList()
                 assertEquals(1, states.size)
-                assertTrue(states.all { it[ChapterUserTable.lastPageRead] == 0 && !it[ChapterUserTable.isDownloaded] })
-                assertTrue(states.single { it[ChapterUserTable.user].value == 1 }[ChapterUserTable.isRead])
-                assertTrue(states.none { it[ChapterUserTable.user].value == secondUser })
-                assertFalse(states.single()[ChapterUserTable.isBookmarked])
-                assertEquals(0L, states.single()[ChapterUserTable.lastReadAt])
+                assertTrue(states.all { it[ChapterTable.lastPageRead] == 0 && !it[ChapterTable.isDownloaded] })
+                assertTrue(states.single()[ChapterTable.isRead])
+                assertFalse(states.single()[ChapterTable.isBookmarked])
+                assertEquals(0L, states.single()[ChapterTable.lastReadAt])
             }
         }
 
@@ -210,9 +185,7 @@ class SameIdMigrationTest : ApplicationTest() {
             val old = manga("original", 1001)
             chapter(old, "Read chapter", 1f)
             transaction {
-                MangaUserTable.insert {
-                    it[manga] = old
-                    it[user] = 1
+                MangaTable.update({ MangaTable.id eq old }) {
                     it[inLibrary] = true
                     it[viewer] = 3
                 }
@@ -221,15 +194,13 @@ class SameIdMigrationTest : ApplicationTest() {
                 val target = manga("destination-$source", source)
                 chapter(target, "Destination read chapter", 99f)
                 transaction {
-                    MangaUserTable.insert {
-                        it[manga] = target
-                        it[user] = 1
+                    MangaTable.update({ MangaTable.id eq target }) {
                         it[inLibrary] = true
                         it[viewer] = 7
                     }
                     MangaMetaTable.insert {
                         it[ref] = target
-                        it[user] = 1
+
                         it[key] = "destination-setting"
                         it[value] = "discard"
                     }
@@ -237,10 +208,10 @@ class SameIdMigrationTest : ApplicationTest() {
                 SameIdMigration.execute(old, target, { prepared("Chapter 1" to 1f, "Chapter 2" to 2f) }, {})
                 transaction {
                     assertEquals(source, MangaTable.selectAll().single()[MangaTable.sourceReference])
-                    assertEquals(3, MangaUserTable.selectAll().single()[MangaUserTable.viewer])
+                    assertEquals(3, MangaTable.selectAll().single()[MangaTable.viewer])
                     assertFalse(MangaMetaTable.selectAll().any())
-                    assertEquals(1L, ChapterUserTable.selectAll().count())
-                    assertTrue(ChapterUserTable.selectAll().single()[ChapterUserTable.isRead])
+                    assertEquals(2L, ChapterTable.selectAll().count())
+                    assertEquals(1L, ChapterTable.selectAll().where { ChapterTable.isRead eq true }.count())
                 }
             }
         }
@@ -257,7 +228,7 @@ class SameIdMigrationTest : ApplicationTest() {
             transaction {
                 assertEquals(1001L, MangaTable.selectAll().where { MangaTable.id eq old }.single()[MangaTable.sourceReference])
                 assertFalse(ChapterTable.selectAll().where { ChapterTable.id eq chapter }.single()[ChapterTable.isDownloaded])
-                assertEquals(1700000000L, ChapterUserTable.selectAll().single()[ChapterUserTable.lastReadAt])
+                assertEquals(1700000000L, ChapterTable.selectAll().single()[ChapterTable.lastReadAt])
             }
             MigrationGate.access(old) {} // Failure leaves no persistent migration lock.
             SameIdMigration.execute(old, target, { prepared("Chapter 1" to 1f) }, {})
@@ -274,7 +245,7 @@ class SameIdMigrationTest : ApplicationTest() {
             transaction {
                 assertEquals(1001L, MangaTable.selectAll().where { MangaTable.id eq old }.single()[MangaTable.sourceReference])
                 assertEquals("/old/Chapter 1", ChapterTable.selectAll().single()[ChapterTable.url])
-                assertEquals(1700000000L, ChapterUserTable.selectAll().single()[ChapterUserTable.lastReadAt])
+                assertEquals(1700000000L, ChapterTable.selectAll().single()[ChapterTable.lastReadAt])
                 assertFalse(ChapterTable.selectAll().single()[ChapterTable.isDownloaded])
             }
             SameIdMigration.execute(old, target, { prepared("Chapter 1" to 1f) }, {})
@@ -326,23 +297,23 @@ class SameIdMigrationTest : ApplicationTest() {
                 val gap = chapter(old, "Unread gap", 5f)
                 val later = chapter(old, "Unread later", 50f)
                 transaction {
-                    ChapterUserTable.update({ ChapterUserTable.chapter inList listOf(gap, later) }) { it[isRead] = false }
+                    ChapterTable.update({ ChapterTable.id inList listOf(gap, later) }) { it[isRead] = false }
                 }
                 SameIdMigration.execute(old, target, { prepared(*range.map { "New chapter $it" to it.toFloat() }.toTypedArray()) }, {})
                 transaction {
                     val chapters = ChapterTable.selectAll().where { ChapterTable.manga eq old }.toList()
                     assertEquals(range.map { it.toFloat() }, chapters.map { it[ChapterTable.chapter_number] }.sorted())
                     val states =
-                        ChapterUserTable
+                        ChapterTable
                             .selectAll()
-                            .where { ChapterUserTable.chapter inList chapters.map { it[ChapterTable.id] } }
+                            .where { ChapterTable.id inList chapters.map { it[ChapterTable.id] } }
                             .toList()
-                    val readIds = states.filter { it[ChapterUserTable.isRead] }.map { it[ChapterUserTable.chapter] }
+                    val readIds = states.filter { it[ChapterTable.isRead] }.map { it[ChapterTable.id] }
                     assertEquals(
                         range.filter { it <= 30 }.map { it.toFloat() },
                         chapters.filter { it[ChapterTable.id] in readIds }.map { it[ChapterTable.chapter_number] }.sorted(),
                     )
-                    assertTrue(states.all { it[ChapterUserTable.lastReadAt] == 0L && !it[ChapterUserTable.isBookmarked] })
+                    assertTrue(states.all { it[ChapterTable.lastReadAt] == 0L && !it[ChapterTable.isBookmarked] })
                 }
             }
         }

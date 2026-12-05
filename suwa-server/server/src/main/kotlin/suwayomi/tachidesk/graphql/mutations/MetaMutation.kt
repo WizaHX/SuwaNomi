@@ -2,10 +2,8 @@
 
 package suwayomi.tachidesk.graphql.mutations
 
-import com.expediagroup.graphql.generator.annotations.GraphQLIgnore
 import org.jetbrains.exposed.v1.core.LikePattern
 import org.jetbrains.exposed.v1.core.Op
-import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.inList
 import org.jetbrains.exposed.v1.core.like
@@ -31,14 +29,10 @@ class MetaMutation {
     )
 
     @RequireAuth
-    fun setGlobalMeta(
-        @GraphQLIgnore
-        userId: Int,
-        input: SetGlobalMetaInput,
-    ): SetGlobalMetaPayload? {
+    fun setGlobalMeta(input: SetGlobalMetaInput): SetGlobalMetaPayload? {
         val (clientMutationId, meta) = input
 
-        GlobalMeta.modifyMeta(userId, meta.key, meta.value)
+        GlobalMeta.modifyMeta(meta.key, meta.value)
 
         return SetGlobalMetaPayload(clientMutationId, meta)
     }
@@ -54,11 +48,7 @@ class MetaMutation {
     )
 
     @RequireAuth
-    fun deleteGlobalMeta(
-        @GraphQLIgnore
-        userId: Int,
-        input: DeleteGlobalMetaInput,
-    ): DeleteGlobalMetaPayload? {
+    fun deleteGlobalMeta(input: DeleteGlobalMetaInput): DeleteGlobalMetaPayload? {
         val (clientMutationId, key) = input
 
         val meta =
@@ -66,10 +56,10 @@ class MetaMutation {
                 val meta =
                     GlobalMetaTable
                         .selectAll()
-                        .where { GlobalMetaTable.key eq key and (GlobalMetaTable.user eq userId) }
+                        .where { GlobalMetaTable.key eq key }
                         .firstOrNull()
 
-                GlobalMetaTable.deleteWhere { GlobalMetaTable.key eq key and (GlobalMetaTable.user eq userId) }
+                GlobalMetaTable.deleteWhere { GlobalMetaTable.key eq key }
 
                 if (meta != null) {
                     GlobalMetaType(meta)
@@ -92,21 +82,17 @@ class MetaMutation {
     )
 
     @RequireAuth
-    fun setGlobalMetas(
-        @GraphQLIgnore
-        userId: Int,
-        input: SetGlobalMetasInput,
-    ): SetGlobalMetasPayload? {
+    fun setGlobalMetas(input: SetGlobalMetasInput): SetGlobalMetasPayload? {
         val (clientMutationId, metas) = input
 
         val metaMap = metas.associate { it.key to it.value }
-        GlobalMeta.modifyMetas(userId, metaMap)
+        GlobalMeta.modifyMetas(metaMap)
 
         val updatedMetas =
             transaction {
                 GlobalMetaTable
                     .selectAll()
-                    .where { (GlobalMetaTable.user eq userId) and (GlobalMetaTable.key inList metaMap.keys) }
+                    .where { GlobalMetaTable.key inList metaMap.keys }
                     .map { GlobalMetaType(it) }
             }
 
@@ -125,11 +111,7 @@ class MetaMutation {
     )
 
     @RequireAuth
-    fun deleteGlobalMetas(
-        @GraphQLIgnore
-        userId: Int,
-        input: DeleteGlobalMetasInput,
-    ): DeleteGlobalMetasPayload? {
+    fun deleteGlobalMetas(input: DeleteGlobalMetasInput): DeleteGlobalMetasPayload? {
         val (clientMutationId, keys, prefixes) = input
 
         require(!keys.isNullOrEmpty() || !prefixes.isNullOrEmpty()) {
@@ -147,12 +129,11 @@ class MetaMutation {
                         ?.reduceOrNull { acc, op -> acc or op }
 
                 val finalCondition =
-                    (GlobalMetaTable.user eq userId) and
-                        if (keyCondition != null && prefixCondition != null) {
-                            keyCondition or prefixCondition
-                        } else {
-                            keyCondition ?: prefixCondition!!
-                        }
+                    if (keyCondition != null && prefixCondition != null) {
+                        keyCondition or prefixCondition
+                    } else {
+                        keyCondition ?: prefixCondition!!
+                    }
 
                 val metas =
                     GlobalMetaTable

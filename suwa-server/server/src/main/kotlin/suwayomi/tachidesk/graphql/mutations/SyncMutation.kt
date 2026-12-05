@@ -1,6 +1,5 @@
 package suwayomi.tachidesk.graphql.mutations
 
-import com.expediagroup.graphql.generator.annotations.GraphQLIgnore
 import suwayomi.tachidesk.global.impl.sync.SyncManager
 import suwayomi.tachidesk.graphql.directives.RequireAuth
 import suwayomi.tachidesk.graphql.types.StartSyncResult
@@ -16,14 +15,10 @@ class SyncMutation {
     )
 
     @RequireAuth
-    fun startSync(
-        @GraphQLIgnore
-        userId: Int,
-        input: StartSyncInput,
-    ): StartSyncPayload {
+    fun startSync(input: StartSyncInput): StartSyncPayload {
         val (clientMutationId) = input
 
-        val result = SyncManager.startSync(userId)
+        val result = SyncManager.startSync()
 
         return StartSyncPayload(
             clientMutationId = clientMutationId,

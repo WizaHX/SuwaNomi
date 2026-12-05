@@ -8,10 +8,10 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.protobuf.ProtoBuf
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.jdbc.deleteAll
-import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.insertAndGetId
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
+import org.jetbrains.exposed.v1.jdbc.update
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.io.TempDir
@@ -22,9 +22,7 @@ import suwayomi.tachidesk.manga.impl.util.getMangaDownloadDir
 import suwayomi.tachidesk.manga.impl.util.source.GetSource
 import suwayomi.tachidesk.manga.impl.util.source.StubSource
 import suwayomi.tachidesk.manga.model.table.ChapterTable
-import suwayomi.tachidesk.manga.model.table.ChapterUserTable
 import suwayomi.tachidesk.manga.model.table.MangaTable
-import suwayomi.tachidesk.manga.model.table.MangaUserTable
 import suwayomi.tachidesk.server.serverConfig
 import suwayomi.tachidesk.server.user.UserType
 import suwayomi.tachidesk.test.GraphQLTest
@@ -105,9 +103,7 @@ class MigrationApiTest : GraphQLTest() {
                             it[initialized] =
                                 true
                         }.value
-                MangaUserTable.insert {
-                    it[manga] = old
-                    it[user] = 1
+                MangaTable.update({ MangaTable.id eq old }) {
                     it[inLibrary] = true
                 }
                 val chapter =
@@ -119,9 +115,7 @@ class MigrationApiTest : GraphQLTest() {
                             it[sourceOrder] =
                                 0
                         }.value
-                ChapterUserTable.insert {
-                    it[ChapterUserTable.chapter] = chapter
-                    it[user] = 1
+                ChapterTable.update({ ChapterTable.id eq chapter }) {
                     it[lastReadAt] = 1700000000L
                     it[isRead] = true
                 }
@@ -135,9 +129,7 @@ class MigrationApiTest : GraphQLTest() {
                             it[sourceOrder] =
                                 1
                         }.value
-                ChapterUserTable.insert {
-                    it[ChapterUserTable.chapter] = matched
-                    it[user] = 1
+                ChapterTable.update({ ChapterTable.id eq matched }) {
                     it[lastReadAt] = 1700000001L
                     it[isRead] = true
                 }
@@ -151,11 +143,11 @@ class MigrationApiTest : GraphQLTest() {
                 "{ mangaId } }"
         graphql(operation, user = UserType.Visitor).assertHasError()
         assertTrue(oldDir.exists())
-        val result = graphql(operation, user = UserType.User(1, emptyList()))
+        val result = graphql(operation, user = UserType.Admin(1))
         result.assertNoErrors()
         assertEquals(old, (result.dataPath("migrateMangaSameId", "mangaId") as Number).toInt())
         assertFalse(oldDir.exists())
-        val backup = BackupMangaHandler.backup(1, BackupFlags.DEFAULT).single()
+        val backup = BackupMangaHandler.backup(BackupFlags.DEFAULT).single()
         assertEquals("/target", backup.url)
         assertEquals(2002L, backup.source)
         assertEquals(listOf("/chapter/1"), backup.chapters.map { it.url })
@@ -164,15 +156,14 @@ class MigrationApiTest : GraphQLTest() {
         val errors = mutableListOf<Pair<Date, String>>()
         val encoded = ProtoBuf.encodeToByteArray(Backup.serializer(), Backup(backupManga = listOf(backup)))
         val decoded = ProtoBuf.decodeFromByteArray(Backup.serializer(), encoded)
-        BackupMangaHandler.restore(1, decoded.backupManga.single(), emptyMap(), emptyMap(), errors, BackupFlags.DEFAULT)
+        BackupMangaHandler.restore(decoded.backupManga.single(), emptyMap(), emptyMap(), errors, BackupFlags.DEFAULT)
         assertTrue(errors.isEmpty(), errors.toString())
-        val exportedAgain = BackupMangaHandler.backup(1, BackupFlags.DEFAULT).single()
+        val exportedAgain = BackupMangaHandler.backup(BackupFlags.DEFAULT).single()
         assertEquals(backup.history, exportedAgain.history)
         assertEquals(backup.chapters.map { it.url }, exportedAgain.chapters.map { it.url })
         transaction { MangaTable.deleteAll() }
         val secondBytes = ProtoBuf.encodeToByteArray(Backup.serializer(), Backup(backupManga = listOf(exportedAgain)))
         BackupMangaHandler.restore(
-            1,
             ProtoBuf.decodeFromByteArray(Backup.serializer(), secondBytes).backupManga.single(),
             emptyMap(),
             emptyMap(),
@@ -181,8 +172,8 @@ class MigrationApiTest : GraphQLTest() {
         )
         assertTrue(errors.isEmpty(), errors.toString())
         transaction {
-            assertEquals(0L, ChapterUserTable.selectAll().single()[ChapterUserTable.lastReadAt])
-            assertTrue(ChapterUserTable.selectAll().single()[ChapterUserTable.isRead])
+            assertEquals(0L, ChapterTable.selectAll().single()[ChapterTable.lastReadAt])
+            assertTrue(ChapterTable.selectAll().single()[ChapterTable.isRead])
         }
     }
 
@@ -218,9 +209,7 @@ class MigrationApiTest : GraphQLTest() {
                                 it[url] = "Local comic"
                                 it[sourceReference] = LocalSource.ID
                             }.value
-                    MangaUserTable.insert {
-                        it[manga] = old
-                        it[user] = 1
+                    MangaTable.update({ MangaTable.id eq old }) {
                         it[inLibrary] = true
                     }
                     val chapter =
@@ -231,9 +220,7 @@ class MigrationApiTest : GraphQLTest() {
                             it[chapter_number] = 1f
                             it[sourceOrder] = 0
                         }
-                    ChapterUserTable.insert {
-                        it[ChapterUserTable.chapter] = chapter
-                        it[user] = 1
+                    ChapterTable.update({ ChapterTable.id eq chapter }) {
                         it[isRead] = true
                     }
                     old to local
@@ -242,7 +229,7 @@ class MigrationApiTest : GraphQLTest() {
             transaction {
                 assertEquals(LocalSource.ID, MangaTable.selectAll().single()[MangaTable.sourceReference])
                 assertEquals(2L, ChapterTable.selectAll().count())
-                assertEquals(1L, ChapterUserTable.selectAll().count())
+                assertEquals(1L, ChapterTable.selectAll().where { ChapterTable.isRead eq true }.count())
             }
             val source = GetSource.getSourceOrNull(LocalSource.ID)!!
             assertEquals(1, source.getPageList(SChapter.create().apply { url = "Local comic/Chapter 1" }).size)
@@ -260,7 +247,7 @@ class MigrationApiTest : GraphQLTest() {
             transaction {
                 assertEquals(2002L, MangaTable.selectAll().where { MangaTable.id eq old }.single()[MangaTable.sourceReference])
                 assertEquals("/chapter/1", ChapterTable.selectAll().single()[ChapterTable.url])
-                assertTrue(ChapterUserTable.selectAll().single()[ChapterUserTable.isRead])
+                assertTrue(ChapterTable.selectAll().single()[ChapterTable.isRead])
             }
         }
 }

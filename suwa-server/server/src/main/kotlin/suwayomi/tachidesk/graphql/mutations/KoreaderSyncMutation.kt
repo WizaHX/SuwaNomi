@@ -2,11 +2,10 @@
 
 package suwayomi.tachidesk.graphql.mutations
 
-import com.expediagroup.graphql.generator.annotations.GraphQLIgnore
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
-import org.jetbrains.exposed.v1.jdbc.upsert
+import org.jetbrains.exposed.v1.jdbc.update
 import suwayomi.tachidesk.graphql.directives.RequireAuth
 import suwayomi.tachidesk.graphql.types.ChapterType
 import suwayomi.tachidesk.graphql.types.KoSyncConnectPayload
@@ -15,8 +14,6 @@ import suwayomi.tachidesk.graphql.types.LogoutKoSyncAccountPayload
 import suwayomi.tachidesk.graphql.types.SyncConflictInfoType
 import suwayomi.tachidesk.manga.impl.sync.KoreaderSyncService
 import suwayomi.tachidesk.manga.model.table.ChapterTable
-import suwayomi.tachidesk.manga.model.table.ChapterUserTable
-import suwayomi.tachidesk.manga.model.table.getWithUserData
 import suwayomi.tachidesk.server.JavalinSetup.future
 import java.util.concurrent.CompletableFuture
 
@@ -29,13 +26,9 @@ class KoreaderSyncMutation {
     )
 
     @RequireAuth
-    fun connectKoSyncAccount(
-        @GraphQLIgnore
-        userId: Int,
-        input: ConnectKoSyncAccountInput,
-    ): CompletableFuture<KoSyncConnectPayload> =
+    fun connectKoSyncAccount(input: ConnectKoSyncAccountInput): CompletableFuture<KoSyncConnectPayload> =
         future {
-            val (message, status) = KoreaderSyncService.connect(userId, input.serverAddress, input.username, input.password)
+            val (message, status) = KoreaderSyncService.connect(input.serverAddress, input.username, input.password)
 
             KoSyncConnectPayload(
                 clientMutationId = input.clientMutationId,
@@ -49,13 +42,9 @@ class KoreaderSyncMutation {
     )
 
     @RequireAuth
-    fun logoutKoSyncAccount(
-        @GraphQLIgnore
-        userId: Int,
-        input: LogoutKoSyncAccountInput,
-    ): CompletableFuture<LogoutKoSyncAccountPayload> =
+    fun logoutKoSyncAccount(input: LogoutKoSyncAccountInput): CompletableFuture<LogoutKoSyncAccountPayload> =
         future {
-            KoreaderSyncService.logout(userId)
+            KoreaderSyncService.logout()
             LogoutKoSyncAccountPayload(
                 clientMutationId = input.clientMutationId,
                 status = KoSyncStatusPayload(isLoggedIn = false, serverAddress = null, username = null),
@@ -74,18 +63,13 @@ class KoreaderSyncMutation {
     )
 
     @RequireAuth
-    fun pushKoSyncProgress(
-        @GraphQLIgnore
-        userId: Int,
-        input: PushKoSyncProgressInput,
-    ): CompletableFuture<PushKoSyncProgressPayload?> =
+    fun pushKoSyncProgress(input: PushKoSyncProgressInput): CompletableFuture<PushKoSyncProgressPayload?> =
         future {
-            KoreaderSyncService.pushProgress(userId, input.chapterId)
+            KoreaderSyncService.pushProgress(input.chapterId)
 
             val chapter =
                 transaction {
                     ChapterTable
-                        .getWithUserData(userId)
                         .selectAll()
                         .where { ChapterTable.id eq input.chapterId }
                         .firstOrNull()
@@ -111,13 +95,9 @@ class KoreaderSyncMutation {
     )
 
     @RequireAuth
-    fun pullKoSyncProgress(
-        @GraphQLIgnore
-        userId: Int,
-        input: PullKoSyncProgressInput,
-    ): CompletableFuture<PullKoSyncProgressPayload?> =
+    fun pullKoSyncProgress(input: PullKoSyncProgressInput): CompletableFuture<PullKoSyncProgressPayload?> =
         future {
-            val syncResult = KoreaderSyncService.checkAndPullProgress(userId, input.chapterId)
+            val syncResult = KoreaderSyncService.checkAndPullProgress(input.chapterId)
             var syncConflictInfo: SyncConflictInfoType? = null
 
             if (syncResult != null) {
@@ -131,9 +111,7 @@ class KoreaderSyncMutation {
 
                 if (syncResult.shouldUpdate) {
                     transaction {
-                        ChapterUserTable.upsert(ChapterUserTable.user, ChapterUserTable.chapter) {
-                            it[user] = userId
-                            it[chapter] = input.chapterId
+                        ChapterTable.update({ ChapterTable.id eq input.chapterId }) {
                             it[lastPageRead] = syncResult.pageRead
                             it[lastReadAt] = syncResult.timestamp
                         }
@@ -144,7 +122,6 @@ class KoreaderSyncMutation {
             val chapter =
                 transaction {
                     ChapterTable
-                        .getWithUserData(userId)
                         .selectAll()
                         .where { ChapterTable.id eq input.chapterId }
                         .firstOrNull()

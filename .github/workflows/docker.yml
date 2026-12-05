@@ -32,6 +32,13 @@ jobs:
         with:
           node-version: '24.20.0'
       - run: npm install --global pnpm@11.1.2
+      - name: Migration and backup tests
+        working-directory: suwa-server
+        run: >-
+          ./gradlew :server:test --tests 'suwayomi.tachidesk.manga.impl.migration.*'
+          --tests 'suwayomi.tachidesk.manga.impl.backup.*'
+          --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx3g
+          -Pkotlin.compiler.execution.strategy=in-process
       - name: Build server and WebUI
         run: sh docker/build-artifacts.sh
       - uses: docker/setup-buildx-action@v4.4.1

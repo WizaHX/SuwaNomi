@@ -17,6 +17,10 @@ The workflow uses GitHub's built-in `GITHUB_TOKEN` with `packages: write` to pub
 
 Both `linux/amd64` and `linux/arm64` are published under the same image name. Docker picks the native architecture. Mint AMD64 is the local test host; the Pi 4 needs a 64-bit ARM OS (`uname -m` should report `aarch64`). Actual Pi validation is still pending.
 
+## Moving from the previous preview-based image
+
+The stable baseline stops before the preview multi-user database migrations. Do not reuse a database already upgraded by the previous preview-based SuwaNomi image. Export a backup from that image, start the stable-based image with fresh data storage, install the needed extensions and restore the backup. Keep the old storage until the restored library is verified. Backup schemas and serializers follow upstream stable unchanged.
+
 ## Run or update
 
 Save the root `compose.yaml` on the host, then run:

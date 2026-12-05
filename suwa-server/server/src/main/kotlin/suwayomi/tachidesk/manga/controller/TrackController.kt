@@ -36,8 +36,8 @@ object TrackController {
                 }
             },
             behaviorOf = { ctx ->
-                val userId = ctx.getAttribute(Attribute.TachideskUser).requireUser()
-                ctx.json(Track.getTrackerList(userId))
+                ctx.getAttribute(Attribute.TachideskUser).requireUser()
+                ctx.json(Track.getTrackerList())
             },
             withResults = {
                 json<Array<TrackerDataClass>>(HttpStatus.OK)
@@ -57,9 +57,8 @@ object TrackController {
                 ctx.getAttribute(Attribute.TachideskUser).requireUser()
                 val input = json.decodeFromString<Track.LoginInput>(ctx.body())
                 logger.debug { "tracker login $input" }
-                val userId = ctx.getAttribute(Attribute.TachideskUser).requireUser()
                 ctx.future {
-                    future { Track.login(userId, input) }
+                    future { Track.login(input) }
                         .thenApply { ctx.status(HttpStatus.OK) }
                 }
             },
@@ -82,9 +81,8 @@ object TrackController {
                 ctx.getAttribute(Attribute.TachideskUser).requireUser()
                 val input = json.decodeFromString<Track.LogoutInput>(ctx.body())
                 logger.debug { "tracker logout $input" }
-                val userId = ctx.getAttribute(Attribute.TachideskUser).requireUser()
                 ctx.future {
-                    future { Track.logout(userId, input) }
+                    future { Track.logout(input) }
                         .thenApply { ctx.status(HttpStatus.OK) }
                 }
             },
@@ -107,9 +105,8 @@ object TrackController {
                 ctx.getAttribute(Attribute.TachideskUser).requireUser()
                 val input = json.decodeFromString<Track.SearchInput>(ctx.body())
                 logger.debug { "tracker search $input" }
-                val userId = ctx.getAttribute(Attribute.TachideskUser).requireUser()
                 ctx.future {
-                    future { Track.search(userId, input) }
+                    future { Track.search(input) }
                         .thenApply { ctx.json(it) }
                 }
             },
@@ -132,9 +129,9 @@ object TrackController {
                 }
             },
             behaviorOf = { ctx, mangaId, trackerId, remoteId, private ->
-                val userId = ctx.getAttribute(Attribute.TachideskUser).requireUser()
+                ctx.getAttribute(Attribute.TachideskUser).requireUser()
                 ctx.future {
-                    future { Track.bind(userId, mangaId, trackerId, remoteId.toLong(), private) }
+                    future { Track.bind(mangaId, trackerId, remoteId.toLong(), private) }
                         .thenApply { ctx.status(HttpStatus.OK) }
                 }
             },
@@ -156,9 +153,8 @@ object TrackController {
                 ctx.getAttribute(Attribute.TachideskUser).requireUser()
                 val input = json.decodeFromString<Track.UpdateInput>(ctx.body())
                 logger.debug { "tracker update $input" }
-                val userId = ctx.getAttribute(Attribute.TachideskUser).requireUser()
                 ctx.future {
-                    future { Track.update(userId, input) }
+                    future { Track.update(input) }
                         .thenApply { ctx.status(HttpStatus.OK) }
                 }
             },

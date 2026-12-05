@@ -2,7 +2,6 @@
 
 package suwayomi.tachidesk.graphql.mutations
 
-import com.expediagroup.graphql.generator.annotations.GraphQLIgnore
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeout
 import org.jetbrains.exposed.v1.core.eq
@@ -10,7 +9,6 @@ import org.jetbrains.exposed.v1.core.inList
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import suwayomi.tachidesk.graphql.directives.RequireAuth
-import suwayomi.tachidesk.graphql.directives.RequirePermissions
 import suwayomi.tachidesk.graphql.types.ChapterDownloadReorder
 import suwayomi.tachidesk.graphql.types.ChapterType
 import suwayomi.tachidesk.graphql.types.DownloadStatus
@@ -19,9 +17,7 @@ import suwayomi.tachidesk.manga.impl.download.DownloadManager
 import suwayomi.tachidesk.manga.impl.download.model.DownloadUpdateType.DEQUEUED
 import suwayomi.tachidesk.manga.impl.download.model.Status
 import suwayomi.tachidesk.manga.model.table.ChapterTable
-import suwayomi.tachidesk.manga.model.table.getWithUserData
 import suwayomi.tachidesk.server.JavalinSetup.future
-import suwayomi.tachidesk.server.user.UserPermission
 import java.util.concurrent.CompletableFuture
 import kotlin.time.Duration.Companion.seconds
 
@@ -37,22 +33,17 @@ class DownloadMutation {
     )
 
     @RequireAuth
-    fun deleteDownloadedChapters(
-        @GraphQLIgnore
-        userId: Int,
-        input: DeleteDownloadedChaptersInput,
-    ): CompletableFuture<DeleteDownloadedChaptersPayload?> {
+    fun deleteDownloadedChapters(input: DeleteDownloadedChaptersInput): CompletableFuture<DeleteDownloadedChaptersPayload?> {
         val (clientMutationId, chapters) = input
 
         return future {
-            Chapter.deleteDownloadedChapters(userId, chapters)
+            Chapter.deleteChapters(chapters)
 
             DeleteDownloadedChaptersPayload(
                 clientMutationId = clientMutationId,
                 chapters =
                     transaction {
                         ChapterTable
-                            .getWithUserData(userId)
                             .selectAll()
                             .where { ChapterTable.id inList chapters }
                             .map { ChapterType(it) }
@@ -72,27 +63,17 @@ class DownloadMutation {
     )
 
     @RequireAuth
-    fun deleteDownloadedChapter(
-        @GraphQLIgnore
-        userId: Int,
-        input: DeleteDownloadedChapterInput,
-    ): CompletableFuture<DeleteDownloadedChapterPayload?> {
+    fun deleteDownloadedChapter(input: DeleteDownloadedChapterInput): CompletableFuture<DeleteDownloadedChapterPayload?> {
         val (clientMutationId, chapter) = input
 
         return future {
-            Chapter.deleteDownloadedChapters(userId, listOf(chapter))
+            Chapter.deleteChapters(listOf(chapter))
 
             DeleteDownloadedChapterPayload(
                 clientMutationId = clientMutationId,
                 chapters =
                     transaction {
-                        ChapterType(
-                            ChapterTable
-                                .getWithUserData(userId)
-                                .selectAll()
-                                .where { ChapterTable.id eq chapter }
-                                .first(),
-                        )
+                        ChapterType(ChapterTable.selectAll().where { ChapterTable.id eq chapter }.first())
                     },
             )
         }
@@ -109,31 +90,22 @@ class DownloadMutation {
     )
 
     @RequireAuth
-    @RequirePermissions(UserPermission.DOWNLOAD_CHAPTERS)
-    fun enqueueChapterDownloads(
-        @GraphQLIgnore
-        userId: Int,
-        input: EnqueueChapterDownloadsInput,
-    ): CompletableFuture<EnqueueChapterDownloadsPayload?> {
+    fun enqueueChapterDownloads(input: EnqueueChapterDownloadsInput): CompletableFuture<EnqueueChapterDownloadsPayload?> {
         val (clientMutationId, chapters) = input
 
         return future {
-            val chapterIdsToEnqueue = DownloadManager.enqueue(userId, chapters)
+            DownloadManager.enqueue(DownloadManager.EnqueueInput(chapters))
 
             EnqueueChapterDownloadsPayload(
                 clientMutationId = clientMutationId,
                 downloadStatus =
-                    if (chapterIdsToEnqueue.isNotEmpty()) {
-                        withTimeout(30.seconds) {
-                            DownloadStatus(
-                                DownloadManager.updates
-                                    .first {
-                                        DownloadManager.getStatus().queue.any { it.chapterId in chapterIdsToEnqueue }
-                                    }.let { DownloadManager.getStatus() },
-                            )
-                        }
-                    } else {
-                        DownloadStatus(DownloadManager.getStatus())
+                    withTimeout(30.seconds) {
+                        DownloadStatus(
+                            DownloadManager.updates
+                                .first {
+                                    DownloadManager.getStatus().queue.any { it.chapterId in chapters }
+                                }.let { DownloadManager.getStatus() },
+                        )
                     },
             )
         }
@@ -150,30 +122,21 @@ class DownloadMutation {
     )
 
     @RequireAuth
-    @RequirePermissions(UserPermission.DOWNLOAD_CHAPTERS)
-    fun enqueueChapterDownload(
-        @GraphQLIgnore
-        userId: Int,
-        input: EnqueueChapterDownloadInput,
-    ): CompletableFuture<EnqueueChapterDownloadPayload?> {
+    fun enqueueChapterDownload(input: EnqueueChapterDownloadInput): CompletableFuture<EnqueueChapterDownloadPayload?> {
         val (clientMutationId, chapter) = input
 
         return future {
-            val chapterIdsToEnqueue = DownloadManager.enqueue(userId, listOf(chapter))
+            DownloadManager.enqueue(DownloadManager.EnqueueInput(listOf(chapter)))
 
             EnqueueChapterDownloadPayload(
                 clientMutationId = clientMutationId,
                 downloadStatus =
-                    if (chapterIdsToEnqueue.isNotEmpty()) {
-                        withTimeout(30.seconds) {
-                            DownloadStatus(
-                                DownloadManager.updates
-                                    .first { it.updates.any { it.downloadQueueItem.chapterId == chapter } }
-                                    .let { DownloadManager.getStatus() },
-                            )
-                        }
-                    } else {
-                        DownloadStatus(DownloadManager.getStatus())
+                    withTimeout(30.seconds) {
+                        DownloadStatus(
+                            DownloadManager.updates
+                                .first { it.updates.any { it.downloadQueueItem.chapterId == chapter } }
+                                .let { DownloadManager.getStatus() },
+                        )
                     },
             )
         }
@@ -190,33 +153,24 @@ class DownloadMutation {
     )
 
     @RequireAuth
-    @RequirePermissions(UserPermission.DOWNLOAD_CHAPTERS)
-    fun dequeueChapterDownloads(
-        @GraphQLIgnore
-        userId: Int,
-        input: DequeueChapterDownloadsInput,
-    ): CompletableFuture<DequeueChapterDownloadsPayload?> {
+    fun dequeueChapterDownloads(input: DequeueChapterDownloadsInput): CompletableFuture<DequeueChapterDownloadsPayload?> {
         val (clientMutationId, chapters) = input
 
         return future {
-            val chapterIdsToDequeue = DownloadManager.dequeue(userId, chapters)
+            DownloadManager.dequeue(DownloadManager.EnqueueInput(chapters))
 
             DequeueChapterDownloadsPayload(
                 clientMutationId = clientMutationId,
                 downloadStatus =
-                    if (chapterIdsToDequeue.isNotEmpty()) {
-                        withTimeout(30.seconds) {
-                            DownloadStatus(
-                                DownloadManager.updates
-                                    .first {
-                                        it.updates.any {
-                                            it.downloadQueueItem.chapterId in chapterIdsToDequeue && it.type == DEQUEUED
-                                        }
-                                    }.let { DownloadManager.getStatus() },
-                            )
-                        }
-                    } else {
-                        DownloadStatus(DownloadManager.getStatus())
+                    withTimeout(30.seconds) {
+                        DownloadStatus(
+                            DownloadManager.updates
+                                .first {
+                                    it.updates.any {
+                                        it.downloadQueueItem.chapterId in chapters && it.type == DEQUEUED
+                                    }
+                                }.let { DownloadManager.getStatus() },
+                        )
                     },
             )
         }
@@ -233,33 +187,24 @@ class DownloadMutation {
     )
 
     @RequireAuth
-    @RequirePermissions(UserPermission.DOWNLOAD_CHAPTERS)
-    fun dequeueChapterDownload(
-        @GraphQLIgnore
-        userId: Int,
-        input: DequeueChapterDownloadInput,
-    ): CompletableFuture<DequeueChapterDownloadPayload?> {
+    fun dequeueChapterDownload(input: DequeueChapterDownloadInput): CompletableFuture<DequeueChapterDownloadPayload?> {
         val (clientMutationId, chapter) = input
 
         return future {
-            val chapterIdsToDequeue = DownloadManager.dequeue(userId, listOf(chapter))
+            DownloadManager.dequeue(DownloadManager.EnqueueInput(listOf(chapter)))
 
             DequeueChapterDownloadPayload(
                 clientMutationId = clientMutationId,
                 downloadStatus =
-                    if (chapterIdsToDequeue.isNotEmpty()) {
-                        withTimeout(30.seconds) {
-                            DownloadStatus(
-                                DownloadManager.updates
-                                    .first {
-                                        it.updates.any {
-                                            it.downloadQueueItem.chapterId == chapter && it.type == DEQUEUED
-                                        }
-                                    }.let { DownloadManager.getStatus() },
-                            )
-                        }
-                    } else {
-                        DownloadStatus(DownloadManager.getStatus())
+                    withTimeout(30.seconds) {
+                        DownloadStatus(
+                            DownloadManager.updates
+                                .first {
+                                    it.updates.any {
+                                        it.downloadQueueItem.chapterId == chapter && it.type == DEQUEUED
+                                    }
+                                }.let { DownloadManager.getStatus() },
+                        )
                     },
             )
         }
@@ -275,7 +220,6 @@ class DownloadMutation {
     )
 
     @RequireAuth
-    @RequirePermissions(UserPermission.DOWNLOAD_CHAPTERS)
     fun startDownloader(input: StartDownloaderInput): CompletableFuture<StartDownloaderPayload?> =
         future {
             DownloadManager.start()
@@ -303,7 +247,6 @@ class DownloadMutation {
     )
 
     @RequireAuth
-    @RequirePermissions(UserPermission.DOWNLOAD_CHAPTERS)
     fun stopDownloader(input: StopDownloaderInput): CompletableFuture<StopDownloaderPayload?> =
         future {
             DownloadManager.stop()
@@ -331,7 +274,6 @@ class DownloadMutation {
     )
 
     @RequireAuth
-    @RequirePermissions(UserPermission.DOWNLOAD_CHAPTERS)
     fun clearDownloader(input: ClearDownloaderInput): CompletableFuture<ClearDownloaderPayload?> =
         future {
             DownloadManager.clear()
@@ -361,7 +303,6 @@ class DownloadMutation {
     )
 
     @RequireAuth
-    @RequirePermissions(UserPermission.DOWNLOAD_CHAPTERS)
     fun reorderChapterDownload(input: ReorderChapterDownloadInput): CompletableFuture<ReorderChapterDownloadPayload?> {
         val (clientMutationId, chapter, to) = input
 
@@ -388,7 +329,6 @@ class DownloadMutation {
     )
 
     @RequireAuth
-    @RequirePermissions(UserPermission.DOWNLOAD_CHAPTERS)
     fun reorderChapterDownloads(input: ReorderChapterDownloadsInput): CompletableFuture<ReorderChapterDownloadPayload?> {
         val (clientMutationId, reorders) = input
 

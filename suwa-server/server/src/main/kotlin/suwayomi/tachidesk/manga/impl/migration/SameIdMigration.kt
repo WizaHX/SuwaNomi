@@ -13,7 +13,6 @@ import org.jetbrains.exposed.v1.core.max
 import org.jetbrains.exposed.v1.core.neq
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
 import org.jetbrains.exposed.v1.jdbc.insert
-import org.jetbrains.exposed.v1.jdbc.insertAndGetId
 import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
@@ -24,7 +23,6 @@ import suwayomi.tachidesk.manga.impl.util.getMangaCacheDir
 import suwayomi.tachidesk.manga.impl.util.getMangaDownloadDir
 import suwayomi.tachidesk.manga.impl.util.source.GetSource
 import suwayomi.tachidesk.manga.model.table.ChapterTable
-import suwayomi.tachidesk.manga.model.table.ChapterUserTable
 import suwayomi.tachidesk.manga.model.table.MangaTable
 import suwayomi.tachidesk.server.ApplicationDirs
 import uy.kohesive.injekt.injectLazy
@@ -90,37 +88,28 @@ object SameIdMigration {
                 checkBinding(original)
                 checkBinding(destination)
                 val highestNumber = ChapterTable.chapter_number.max()
-                val highestReadByUser =
-                    (ChapterTable innerJoin ChapterUserTable)
-                        .select(ChapterUserTable.user, highestNumber)
-                        .where { (ChapterTable.manga eq originalId) and (ChapterUserTable.isRead eq true) }
-                        .groupBy(ChapterUserTable.user)
-                        .associate { it[ChapterUserTable.user] to it[highestNumber]!! }
+                val highestRead =
+                    ChapterTable
+                        .select(highestNumber)
+                        .where { (ChapterTable.manga eq originalId) and (ChapterTable.isRead eq true) }
+                        .single()[highestNumber]
                 ChapterTable.deleteWhere { manga eq originalId }
                 val now = Instant.now().epochSecond
                 prepared.chapters.forEachIndexed { index, chapter ->
-                    val chapterId =
-                        ChapterTable.insertAndGetId {
-                            it[manga] = originalId
-                            it[url] = chapter.url
-                            it[name] = chapter.name
-                            it[chapter_number] = chapter.chapter_number
-                            it[scanlator] = chapter.scanlator
-                            it[date_upload] = chapter.date_upload
-                            it[fetchedAt] = now
-                            it[sourceOrder] = prepared.chapters.lastIndex - index
-                            it[memo] = chapter.memo
-                        }
-                    highestReadByUser.forEach { (userId, highestRead) ->
-                        if (chapter.chapter_number <= highestRead) {
-                            ChapterUserTable.insert {
-                                it[ChapterUserTable.chapter] = chapterId
-                                it[user] = userId
-                                it[isRead] = true
-                            }
-                        }
+                    ChapterTable.insert {
+                        it[manga] = originalId
+                        it[url] = chapter.url
+                        it[name] = chapter.name
+                        it[chapter_number] = chapter.chapter_number
+                        it[scanlator] = chapter.scanlator
+                        it[date_upload] = chapter.date_upload
+                        it[fetchedAt] = now
+                        it[sourceOrder] = prepared.chapters.lastIndex - index
+                        it[isRead] = highestRead != null && chapter.chapter_number <= highestRead
+                        it[memo] = chapter.memo
                     }
                 }
+
                 MangaTable.update({ MangaTable.id eq originalId }) {
                     it[sourceReference] = destination[MangaTable.sourceReference]
                     it[url] = destination[MangaTable.url]
@@ -150,14 +139,9 @@ object SameIdMigration {
             transaction {
                 ChapterTable.selectAll().where { ChapterTable.manga inList mangaIds }.map { it[ChapterTable.id].value }
             }
-        DownloadManager.dequeue(chapterIds)
+        DownloadManager.dequeue(mangaIds = mangaIds.toList())
         transaction {
             ChapterTable.update({ ChapterTable.id inList chapterIds }) { it[isDownloaded] = false }
-            ChapterUserTable.update({ ChapterUserTable.chapter inList chapterIds }) {
-                it[isDownloaded] = false
-                it[isDownloadRequested] = false
-                it[koreaderHash] = null
-            }
         }
     }
 

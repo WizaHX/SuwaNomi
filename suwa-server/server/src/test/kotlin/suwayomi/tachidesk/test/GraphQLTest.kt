@@ -17,11 +17,7 @@ import graphql.execution.DataFetcherExceptionHandler
 import graphql.execution.DataFetcherExceptionHandlerResult
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.runBlocking
-import org.jetbrains.exposed.v1.jdbc.insertAndGetId
-import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.junit.jupiter.api.TestInstance
-import suwayomi.tachidesk.global.impl.util.Bcrypt
-import suwayomi.tachidesk.global.model.table.UserAccountTable
 import suwayomi.tachidesk.graphql.server.GraphQLSchemaProvider
 import suwayomi.tachidesk.graphql.server.TachideskDataLoaderRegistryFactory
 import suwayomi.tachidesk.graphql.server.toGraphQLContext
@@ -36,7 +32,7 @@ import kotlin.test.assertTrue
  * data loaders and resolvers, without spinning up the HTTP layer.
  *
  * The [UserType] placed in the GraphQL context is what the `@RequireAuth` directive reads to
- * inject the `userId` argument, so tests can run as a specific user.
+ * authorize the migration operation.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 abstract class GraphQLTest : ApplicationTest() {
@@ -77,21 +73,6 @@ abstract class GraphQLTest : ApplicationTest() {
 
     /** The default admin user (id 1) used when a test does not specify one. */
     protected val admin: UserType = UserType.Admin(1)
-
-    /**
-     * Create a new user account and return its id.
-     *
-     * Useful for multi-user tests where a second (or third) user needs to exist so that rows can be
-     * created for them without violating the `USER_ID` foreign key.
-     */
-    protected fun createTestUser(username: String): Int =
-        transaction {
-            UserAccountTable
-                .insertAndGetId {
-                    it[UserAccountTable.username] = username
-                    it[UserAccountTable.password] = Bcrypt.encryptPassword("password")
-                }.value
-        }
 
     /**
      * Execute a single GraphQL query or mutation.

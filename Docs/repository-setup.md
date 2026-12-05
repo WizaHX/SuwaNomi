@@ -24,21 +24,21 @@ git remote add upstream https://github.com/Suwayomi/Suwayomi-Server.git
 git remote add upstream-webui https://github.com/Suwayomi/Suwayomi-WebUI.git
 ```
 
-From the project root, with a clean working tree:
+Use stable release tags for both subtrees; do not pull `master` into this project. Current source baselines:
+
+- Server: `v2.4.2373` (`9f8cc818b`).
+- WebUI: `v20260929.01` (`41443eaba`, revision `r3518`).
+
+For a future stable update, from the project root with a clean working tree:
 
 ```sh
-git subtree pull --prefix=suwa-server upstream master
-git subtree pull --prefix=suwa-webUI upstream-webui master
+git subtree pull --prefix=suwa-server upstream <new-server-stable-tag>
+git subtree pull --prefix=suwa-webUI upstream-webui <new-webui-stable-tag>
 ```
 
-To update to stable releases instead of the latest `master` commits, substitute release tags. For example:
+Choose compatible tags from the [server releases](https://github.com/Suwayomi/Suwayomi-Server/releases) and [WebUI releases](https://github.com/Suwayomi/Suwayomi-WebUI/releases). Compare the resulting source trees with those tags: previous preview ancestry remains in Git history, but must not return to the working source. Pulling an older tag alone does not remove newer code.
 
-```sh
-git subtree pull --prefix=suwa-server upstream v2.4.2366
-git subtree pull --prefix=suwa-webUI upstream-webui v20260929.01
-```
-
-These are example versions. When updating, choose the desired stable tags from the [server releases](https://github.com/Suwayomi/Suwayomi-Server/releases) and [WebUI releases](https://github.com/Suwayomi/Suwayomi-WebUI/releases), checking their compatibility. Pulling an older tag does not remove newer upstream commits already merged.
+Update the upstream version and revision in `suwa-server/buildSrc/src/main/kotlin/Constants.kt`, and the WebUI baseline revision in `docker/build-artifacts.sh`. About reports the upstream stable version and identifies the SuwaNomi build by its Git commit in the server name; update checks compare the upstream stable version. The bundled WebUI revision combines its stable baseline with our build commit.
 
 When updating upstream, also check the corresponding upstream Docker image and update the runtime digest in `Dockerfile`. Verify both AMD64 and ARM64 image configurations and carry over changed environment/startup settings: subtree pulls do not update this pin.
 

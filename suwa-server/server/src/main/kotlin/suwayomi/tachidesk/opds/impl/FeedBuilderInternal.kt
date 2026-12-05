@@ -7,8 +7,7 @@ import suwayomi.tachidesk.opds.model.OpdsEntryXml
 import suwayomi.tachidesk.opds.model.OpdsFeedXml
 import suwayomi.tachidesk.opds.model.OpdsLinkXml
 import suwayomi.tachidesk.opds.util.OpdsDateUtil
-import suwayomi.tachidesk.server.settings.userConfig
-import suwayomi.tachidesk.server.settings.value
+import suwayomi.tachidesk.server.serverConfig
 import java.util.Locale
 import kotlin.math.ceil
 
@@ -16,7 +15,6 @@ import kotlin.math.ceil
  * Helper class to build an OpdsFeedXml.
  */
 class FeedBuilderInternal(
-    private val userId: Int,
     private val baseUrl: String,
     private val locale: Locale,
     private val idPath: String,
@@ -47,7 +45,7 @@ class FeedBuilderInternal(
     }
 
     fun build(): OpdsFeedXml {
-        val itemsPerPage = userConfig.opdsItemsPerPage.value(userId)
+        val itemsPerPage = serverConfig.opdsItemsPerPage.value
         val showOpenSearch = isSearchFeed && pageNum != null && totalResults > 0
         val urnSuffix =
             listOfNotNull(

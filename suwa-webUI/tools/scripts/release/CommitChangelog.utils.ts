@@ -121,10 +121,6 @@ const fetchCommits = async (
         })
     ).json()) as CommitQueryResponse;
 
-    if (!response.data) {
-        throw response;
-    }
-
     const repoHistory = response.data.repository.ref.target.history;
     const { hasNextPage, endCursor: repoHistoryEndCursor } = repoHistory.pageInfo;
     const commits = repoHistory.nodes;
@@ -217,7 +213,7 @@ export const createCommitChangelog = async (prevReleaseLastCommitSha: string): P
 
     const contributors = getContributors(commits);
     const contributorString = contributors.reduce((authorCredit, author) => `${authorCredit}, @${author}`);
-    changelog += `\n### Contributors\n\nThanks to everyone that contributed to this release\n\n@${contributorString}\n`;
+    changelog += `\nContributors:\n@${contributorString}\n`;
 
     return changelog;
 };

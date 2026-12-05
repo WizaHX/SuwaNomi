@@ -1,27 +1,21 @@
 package suwayomi.tachidesk.opds.repository
 
 import dev.icerock.moko.resources.StringResource
+import org.jetbrains.exposed.v1.core.JoinType
 import org.jetbrains.exposed.v1.core.SortOrder
 import org.jetbrains.exposed.v1.core.alias
 import org.jetbrains.exposed.v1.core.countDistinct
 import org.jetbrains.exposed.v1.core.eq
-import org.jetbrains.exposed.v1.core.innerJoin
-import org.jetbrains.exposed.v1.core.leftJoin
-import org.jetbrains.exposed.v1.core.less
-import org.jetbrains.exposed.v1.jdbc.andWhere
 import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import suwayomi.tachidesk.i18n.MR
 import suwayomi.tachidesk.manga.impl.extension.Extension
-import suwayomi.tachidesk.manga.model.dataclass.ContentWarning
 import suwayomi.tachidesk.manga.model.table.CategoryMangaTable
 import suwayomi.tachidesk.manga.model.table.CategoryTable
 import suwayomi.tachidesk.manga.model.table.ExtensionTable
 import suwayomi.tachidesk.manga.model.table.MangaStatus
 import suwayomi.tachidesk.manga.model.table.MangaTable
-import suwayomi.tachidesk.manga.model.table.MangaUserTable
 import suwayomi.tachidesk.manga.model.table.SourceTable
-import suwayomi.tachidesk.manga.model.table.getWithUserData
 import suwayomi.tachidesk.opds.constants.OpdsConstants
 import suwayomi.tachidesk.opds.dto.OpdsCategoryNavEntry
 import suwayomi.tachidesk.opds.dto.OpdsGenreNavEntry
@@ -32,12 +26,12 @@ import suwayomi.tachidesk.opds.dto.OpdsSourceNavEntry
 import suwayomi.tachidesk.opds.dto.OpdsStatusNavEntry
 import suwayomi.tachidesk.opds.util.OpdsStringUtil.encodeForOpdsURL
 import suwayomi.tachidesk.opds.util.OpdsStringUtil.formatSourceName
-import suwayomi.tachidesk.server.settings.userConfig
-import suwayomi.tachidesk.server.settings.value
+import suwayomi.tachidesk.server.serverConfig
 import java.util.Locale
 
 object NavigationRepository {
-    private fun opdsItemsPerPage(userId: Int): Int = userConfig.opdsItemsPerPage.value(userId)
+    private val opdsItemsPerPageBounded: Int
+        get() = serverConfig.opdsItemsPerPage.value
 
     private val rootSectionDetails: Map<String, Triple<String, StringResource, StringResource>> =
         mapOf(
@@ -138,34 +132,21 @@ object NavigationRepository {
             )
         }
 
-    fun getExploreSources(
-        userId: Int,
-        pageNum: Int,
-        includeNsfw: Boolean,
-    ): Pair<List<OpdsSourceNavEntry>, Long> =
+    fun getExploreSources(pageNum: Int): Pair<List<OpdsSourceNavEntry>, Long> =
         transaction {
-            val perPage = opdsItemsPerPage(userId)
             val query =
                 SourceTable
-                    .leftJoin(
-                        ExtensionTable,
-                        onColumn = { SourceTable.extension },
-                        otherColumn = { ExtensionTable.id },
-                    ).select(SourceTable.id, SourceTable.name, SourceTable.lang, ExtensionTable.pkgName)
+                    .join(ExtensionTable, JoinType.LEFT, onColumn = SourceTable.extension, otherColumn = ExtensionTable.id)
+                    .select(SourceTable.id, SourceTable.name, SourceTable.lang, ExtensionTable.pkgName)
                     .where { ExtensionTable.isInstalled eq true }
                     .groupBy(SourceTable.id, SourceTable.name, SourceTable.lang, ExtensionTable.pkgName)
                     .orderBy(SourceTable.name to SortOrder.ASC)
 
-            // hide NSFW sources from users without the NSFW permission
-            if (!includeNsfw) {
-                query.andWhere { SourceTable.contentWarning less ContentWarning.MIXED.ordinal }
-            }
-
             val totalCount = query.count()
             val sources =
                 query
-                    .limit(perPage)
-                    .offset(((pageNum - 1) * perPage).toLong())
+                    .limit(opdsItemsPerPageBounded)
+                    .offset(((pageNum - 1) * opdsItemsPerPageBounded).toLong())
                     .map {
                         OpdsSourceNavEntry(
                             id = it[SourceTable.id].value,
@@ -178,7 +159,6 @@ object NavigationRepository {
         }
 
     fun getLibrarySources(
-        userId: Int,
         pageNum: Int? = null,
         activeFilters: OpdsMangaFilter = OpdsMangaFilter(),
     ): Pair<List<OpdsSourceNavEntry>, Long> =
@@ -187,34 +167,19 @@ object NavigationRepository {
 
             var baseJoin =
                 SourceTable
-                    .innerJoin(
-                        MangaTable.getWithUserData(userId),
-                        { SourceTable.id },
-                        { MangaTable.sourceReference },
-                    ).leftJoin(
-                        ExtensionTable,
-                        onColumn = { SourceTable.extension },
-                        otherColumn = { ExtensionTable.id },
-                    )
+                    .join(MangaTable, JoinType.INNER, SourceTable.id, MangaTable.sourceReference)
+                    .join(ExtensionTable, JoinType.LEFT, onColumn = SourceTable.extension, otherColumn = ExtensionTable.id)
 
             if (activeFilters.categoryId != null) {
-                baseJoin =
-                    baseJoin.leftJoin(
-                        CategoryMangaTable,
-                        { MangaTable.id },
-                        { CategoryMangaTable.manga },
-                        additionalConstraint = {
-                            CategoryMangaTable.user eq userId
-                        },
-                    )
+                baseJoin = baseJoin.join(CategoryMangaTable, JoinType.LEFT, MangaTable.id, CategoryMangaTable.manga)
             }
 
             val query =
                 baseJoin
                     .select(SourceTable.id, SourceTable.name, SourceTable.lang, ExtensionTable.pkgName, mangaCount)
-                    .where { MangaUserTable.inLibrary eq true }
+                    .where { MangaTable.inLibrary eq true }
 
-            query.applyOpdsMangaFilter(userId, activeFilters, excludeField = "source_id")
+            query.applyOpdsMangaFilter(activeFilters, excludeField = "source_id")
 
             query
                 .groupBy(SourceTable.id, SourceTable.name, SourceTable.lang, ExtensionTable.pkgName)
@@ -224,8 +189,8 @@ object NavigationRepository {
 
             if (pageNum != null) {
                 query
-                    .limit(opdsItemsPerPage(userId))
-                    .offset(((pageNum - 1) * opdsItemsPerPage(userId)).toLong())
+                    .limit(opdsItemsPerPageBounded)
+                    .offset(((pageNum - 1) * opdsItemsPerPageBounded).toLong())
             }
 
             val sources =
@@ -243,11 +208,8 @@ object NavigationRepository {
     fun getSourceDetails(sourceId: Long): Pair<String, String?>? =
         transaction {
             SourceTable
-                .leftJoin(
-                    ExtensionTable,
-                    onColumn = { SourceTable.extension },
-                    otherColumn = { ExtensionTable.id },
-                ).select(SourceTable.name, SourceTable.lang, ExtensionTable.pkgName)
+                .join(ExtensionTable, JoinType.LEFT, onColumn = SourceTable.extension, otherColumn = ExtensionTable.id)
+                .select(SourceTable.name, SourceTable.lang, ExtensionTable.pkgName)
                 .where { SourceTable.id eq sourceId }
                 .firstOrNull()
                 ?.let {
@@ -258,7 +220,6 @@ object NavigationRepository {
         }
 
     fun getCategories(
-        userId: Int,
         pageNum: Int? = null,
         activeFilters: OpdsMangaFilter = OpdsMangaFilter(),
     ): Pair<List<OpdsCategoryNavEntry>, Long> =
@@ -267,25 +228,13 @@ object NavigationRepository {
 
             val query =
                 CategoryTable
-                    .innerJoin(
-                        CategoryMangaTable,
-                        { CategoryTable.id },
-                        { CategoryMangaTable.category },
-                        additionalConstraint = {
-                            CategoryMangaTable.user eq userId
-                        },
-                    ).innerJoin(
-                        MangaTable.getWithUserData(userId),
-                        { CategoryMangaTable.manga },
-                        { MangaTable.id },
-                    ).innerJoin(
-                        SourceTable,
-                        { MangaTable.sourceReference },
-                        { SourceTable.id },
-                    ).select(CategoryTable.id, CategoryTable.name, mangaCount)
-                    .where { MangaUserTable.inLibrary eq true }
+                    .join(CategoryMangaTable, JoinType.INNER, CategoryTable.id, CategoryMangaTable.category)
+                    .join(MangaTable, JoinType.INNER, CategoryMangaTable.manga, MangaTable.id)
+                    .join(SourceTable, JoinType.INNER, MangaTable.sourceReference, SourceTable.id)
+                    .select(CategoryTable.id, CategoryTable.name, mangaCount)
+                    .where { MangaTable.inLibrary eq true }
 
-            query.applyOpdsMangaFilter(userId, activeFilters, excludeField = "category_id")
+            query.applyOpdsMangaFilter(activeFilters, excludeField = "category_id")
 
             query
                 .groupBy(CategoryTable.id, CategoryTable.name)
@@ -295,8 +244,8 @@ object NavigationRepository {
 
             if (pageNum != null) {
                 query
-                    .limit(opdsItemsPerPage(userId))
-                    .offset(((pageNum - 1) * opdsItemsPerPage(userId)).toLong())
+                    .limit(opdsItemsPerPageBounded)
+                    .offset(((pageNum - 1) * opdsItemsPerPageBounded).toLong())
             }
 
             val categories =
@@ -311,7 +260,6 @@ object NavigationRepository {
         }
 
     fun getGenres(
-        userId: Int,
         locale: Locale,
         pageNum: Int? = null,
         activeFilters: OpdsMangaFilter = OpdsMangaFilter(),
@@ -319,30 +267,17 @@ object NavigationRepository {
         transaction {
             var baseJoin =
                 MangaTable
-                    .getWithUserData(userId)
-                    .innerJoin(
-                        SourceTable,
-                        { MangaTable.sourceReference },
-                        { SourceTable.id },
-                    )
+                    .join(SourceTable, JoinType.INNER, MangaTable.sourceReference, SourceTable.id)
             if (activeFilters.categoryId != null) {
-                baseJoin =
-                    baseJoin.leftJoin(
-                        CategoryMangaTable,
-                        { MangaTable.id },
-                        { CategoryMangaTable.manga },
-                        additionalConstraint = {
-                            CategoryMangaTable.user eq userId
-                        },
-                    )
+                baseJoin = baseJoin.join(CategoryMangaTable, JoinType.LEFT, MangaTable.id, CategoryMangaTable.manga)
             }
 
             val query =
                 baseJoin
                     .select(MangaTable.genre)
-                    .where { MangaUserTable.inLibrary eq true }
+                    .where { MangaTable.inLibrary eq true }
 
-            query.applyOpdsMangaFilter(userId, activeFilters, excludeField = "genre")
+            query.applyOpdsMangaFilter(activeFilters, excludeField = "genre")
 
             val allGenres =
                 query
@@ -356,8 +291,8 @@ object NavigationRepository {
 
             val finalGenres =
                 if (pageNum != null) {
-                    val fromIndex = ((pageNum - 1) * opdsItemsPerPage(userId))
-                    val toIndex = minOf(fromIndex + opdsItemsPerPage(userId), distinctGenres.size)
+                    val fromIndex = ((pageNum - 1) * opdsItemsPerPageBounded)
+                    val toIndex = minOf(fromIndex + opdsItemsPerPageBounded, distinctGenres.size)
                     if (fromIndex < distinctGenres.size) distinctGenres.subList(fromIndex, toIndex) else emptyList()
                 } else {
                     distinctGenres
@@ -375,7 +310,6 @@ object NavigationRepository {
         }
 
     fun getStatuses(
-        userId: Int,
         locale: Locale,
         pageNum: Int? = null,
         activeFilters: OpdsMangaFilter = OpdsMangaFilter(),
@@ -397,30 +331,17 @@ object NavigationRepository {
 
                 var baseJoin =
                     MangaTable
-                        .getWithUserData(userId)
-                        .innerJoin(
-                            SourceTable,
-                            { MangaTable.sourceReference },
-                            { SourceTable.id },
-                        )
+                        .join(SourceTable, JoinType.INNER, MangaTable.sourceReference, SourceTable.id)
                 if (activeFilters.categoryId != null) {
-                    baseJoin =
-                        baseJoin.leftJoin(
-                            CategoryMangaTable,
-                            { MangaTable.id },
-                            { CategoryMangaTable.manga },
-                            additionalConstraint = {
-                                CategoryMangaTable.user eq userId
-                            },
-                        )
+                    baseJoin = baseJoin.join(CategoryMangaTable, JoinType.LEFT, MangaTable.id, CategoryMangaTable.manga)
                 }
 
                 val query =
                     baseJoin
                         .select(MangaTable.status, countExpr)
-                        .where { MangaUserTable.inLibrary eq true }
+                        .where { MangaTable.inLibrary eq true }
 
-                query.applyOpdsMangaFilter(userId, activeFilters, excludeField = "status_id")
+                query.applyOpdsMangaFilter(activeFilters, excludeField = "status_id")
 
                 query
                     .groupBy(MangaTable.status)
@@ -442,8 +363,8 @@ object NavigationRepository {
 
         val paginatedStatuses =
             if (pageNum != null) {
-                val fromIndex = ((pageNum - 1) * opdsItemsPerPage(userId))
-                val toIndex = minOf(fromIndex + opdsItemsPerPage(userId), allStatuses.size)
+                val fromIndex = ((pageNum - 1) * opdsItemsPerPageBounded)
+                val toIndex = minOf(fromIndex + opdsItemsPerPageBounded, allStatuses.size)
                 if (fromIndex < allStatuses.size) allStatuses.subList(fromIndex, toIndex) else emptyList()
             } else {
                 allStatuses
@@ -453,7 +374,6 @@ object NavigationRepository {
     }
 
     fun getContentLanguages(
-        userId: Int,
         locale: Locale,
         pageNum: Int? = null,
         activeFilters: OpdsMangaFilter = OpdsMangaFilter(),
@@ -463,29 +383,17 @@ object NavigationRepository {
 
             var baseJoin =
                 SourceTable
-                    .innerJoin(
-                        MangaTable.getWithUserData(userId),
-                        { SourceTable.id },
-                        { MangaTable.sourceReference },
-                    )
+                    .join(MangaTable, JoinType.INNER, SourceTable.id, MangaTable.sourceReference)
             if (activeFilters.categoryId != null) {
-                baseJoin =
-                    baseJoin.leftJoin(
-                        CategoryMangaTable,
-                        { MangaTable.id },
-                        { CategoryMangaTable.manga },
-                        additionalConstraint = {
-                            CategoryMangaTable.user eq userId
-                        },
-                    )
+                baseJoin = baseJoin.join(CategoryMangaTable, JoinType.LEFT, MangaTable.id, CategoryMangaTable.manga)
             }
 
             val query =
                 baseJoin
                     .select(SourceTable.lang, mangaCount)
-                    .where { MangaUserTable.inLibrary eq true }
+                    .where { MangaTable.inLibrary eq true }
 
-            query.applyOpdsMangaFilter(userId, activeFilters, excludeField = "lang_code")
+            query.applyOpdsMangaFilter(activeFilters, excludeField = "lang_code")
 
             query
                 .groupBy(SourceTable.lang)
@@ -495,8 +403,8 @@ object NavigationRepository {
 
             if (pageNum != null) {
                 query
-                    .limit(opdsItemsPerPage(userId))
-                    .offset(((pageNum - 1) * opdsItemsPerPage(userId)).toLong())
+                    .limit(opdsItemsPerPageBounded)
+                    .offset(((pageNum - 1) * opdsItemsPerPageBounded).toLong())
             }
 
             val languages =

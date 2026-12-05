@@ -7,6 +7,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import org.jetbrains.exposed.v1.core.Column
+import org.jetbrains.exposed.v1.core.JoinType
 import org.jetbrains.exposed.v1.core.Op
 import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.SortOrder
@@ -15,35 +16,26 @@ import org.jetbrains.exposed.v1.core.count
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.greater
 import org.jetbrains.exposed.v1.core.inList
-import org.jetbrains.exposed.v1.core.innerJoin
-import org.jetbrains.exposed.v1.core.isNull
-import org.jetbrains.exposed.v1.core.or
 import org.jetbrains.exposed.v1.jdbc.andWhere
 import org.jetbrains.exposed.v1.jdbc.select
-import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.jetbrains.exposed.v1.jdbc.update
-import suwayomi.tachidesk.graphql.types.ChapterUserType
 import suwayomi.tachidesk.manga.impl.ChapterDownloadHelper
 import suwayomi.tachidesk.manga.impl.chapter.getChapterDownloadReady
 import suwayomi.tachidesk.manga.impl.chapter.refreshChapterPageList
 import suwayomi.tachidesk.manga.impl.chapter.updateChapterPersistence
 import suwayomi.tachidesk.manga.model.table.ChapterTable
-import suwayomi.tachidesk.manga.model.table.ChapterUserTable
 import suwayomi.tachidesk.manga.model.table.MangaTable
-import suwayomi.tachidesk.manga.model.table.MangaUserTable
 import suwayomi.tachidesk.manga.model.table.SourceTable
-import suwayomi.tachidesk.manga.model.table.getWithUserData
 import suwayomi.tachidesk.opds.dto.OpdsChapterListAcqEntry
 import suwayomi.tachidesk.opds.dto.OpdsChapterMetadataAcqEntry
 import suwayomi.tachidesk.opds.dto.OpdsHistoryAcqEntry
 import suwayomi.tachidesk.opds.dto.OpdsLibraryUpdateAcqEntry
-import suwayomi.tachidesk.server.settings.userConfig
-import suwayomi.tachidesk.server.settings.value
+import suwayomi.tachidesk.server.serverConfig
 
 object ChapterRepository {
-    private fun opdsItemsPerPage(userId: Int): Int = userConfig.opdsItemsPerPage.value(userId)
-
+    private val opdsItemsPerPageBounded: Int
+        get() = serverConfig.opdsItemsPerPage.value
     private val logger = KotlinLogging.logger {}
 
     private fun ResultRow.toOpdsChapterListAcqEntry(): OpdsChapterListAcqEntry =
@@ -54,16 +46,15 @@ object ChapterRepository {
             uploadDate = this[ChapterTable.date_upload],
             chapterNumber = this[ChapterTable.chapter_number],
             scanlator = this[ChapterTable.scanlator],
-            read = this[ChapterUserTable.isRead],
-            lastPageRead = this[ChapterUserTable.lastPageRead],
-            lastReadAt = this[ChapterUserTable.lastReadAt],
+            read = this[ChapterTable.isRead],
+            lastPageRead = this[ChapterTable.lastPageRead],
+            lastReadAt = this[ChapterTable.lastReadAt],
             sourceOrder = this[ChapterTable.sourceOrder],
             pageCount = this[ChapterTable.pageCount],
-            downloaded = this[ChapterUserTable.isDownloaded],
+            downloaded = this[ChapterTable.isDownloaded],
         )
 
     suspend fun getChaptersForManga(
-        userId: Int,
         mangaId: Int,
         sortColumn: Column<*>,
         sortOrder: SortOrder,
@@ -77,19 +68,18 @@ object ChapterRepository {
                 conditions.add(ChapterTable.manga eq mangaId)
 
                 when (filter) {
-                    "unread" -> conditions.add(ChapterUserTable.isRead eq false or (ChapterUserTable.isRead.isNull()))
-                    "read" -> conditions.add(ChapterUserTable.isRead eq true)
+                    "unread" -> conditions.add(ChapterTable.isRead eq false)
+                    "read" -> conditions.add(ChapterTable.isRead eq true)
                 }
-                if (userConfig.opdsShowOnlyDownloadedChapters.value(userId)) {
-                    conditions.add(ChapterUserTable.isDownloaded eq true)
+                if (serverConfig.opdsShowOnlyDownloadedChapters.value) {
+                    conditions.add(ChapterTable.isDownloaded eq true)
                 }
 
                 val finalCondition = conditions.reduceOrNull { acc, op -> acc and op } ?: Op.TRUE
 
                 val baseQuery =
                     ChapterTable
-                        .getWithUserData(userId)
-                        .select(ChapterTable.columns + ChapterUserTable.columns)
+                        .select(ChapterTable.columns)
                         .where(finalCondition)
 
                 val totalCount = baseQuery.count()
@@ -97,8 +87,8 @@ object ChapterRepository {
                 val chapters =
                     baseQuery
                         .orderBy(sortColumn to sortOrder)
-                        .limit(opdsItemsPerPage(userId))
-                        .offset(((pageNum - 1) * opdsItemsPerPage(userId)).toLong())
+                        .limit(opdsItemsPerPageBounded)
+                        .offset(((pageNum - 1) * opdsItemsPerPageBounded).toLong())
                         .map { it.toOpdsChapterListAcqEntry() }
 
                 Pair(chapters, totalCount)
@@ -131,6 +121,7 @@ object ChapterRepository {
                                         isMarkedAsDownloaded = isDownloaded,
                                         dbPageCount = pageCount,
                                         downloadPageCount = physicalPageCount,
+                                        lastPageRead = entry.lastPageRead,
                                         logger = logger,
                                     )
                                 ) {
@@ -143,10 +134,6 @@ object ChapterRepository {
                                     transaction {
                                         ChapterTable.update({ ChapterTable.id eq entry.id }) {
                                             it[ChapterTable.isDownloaded] = false
-                                        }
-                                        ChapterUserTable.update({ ChapterUserTable.chapter eq entry.id }) {
-                                            it[ChapterUserTable.isDownloaded] = false
-                                            it[isDownloadRequested] = false
                                         }
                                     }
                                     isDownloaded = false
@@ -189,27 +176,16 @@ object ChapterRepository {
     }
 
     suspend fun getChapterDetailsForMetadataFeed(
-        userId: Int,
         mangaId: Int,
         chapterSourceOrder: Int,
     ): OpdsChapterMetadataAcqEntry? {
         val chapterDataClass =
             try {
-                getChapterDownloadReady(userId = userId, chapterIndex = chapterSourceOrder, mangaId = mangaId)
+                getChapterDownloadReady(chapterIndex = chapterSourceOrder, mangaId = mangaId)
             } catch (e: Exception) {
                 return null
             }
 
-        val chapterUser =
-            transaction {
-                ChapterUserTable
-                    .selectAll()
-                    .where { ChapterUserTable.user eq userId and (ChapterUserTable.chapter eq chapterDataClass.id) }
-                    .firstOrNull()
-                    ?.let {
-                        ChapterUserType(it)
-                    }
-            }
         return OpdsChapterMetadataAcqEntry(
             id = chapterDataClass.id,
             mangaId = chapterDataClass.mangaId,
@@ -217,15 +193,15 @@ object ChapterRepository {
             uploadDate = chapterDataClass.uploadDate,
             chapterNumber = chapterDataClass.chapterNumber,
             scanlator = chapterDataClass.scanlator,
-            read = chapterUser?.isRead ?: false,
-            lastPageRead = chapterUser?.lastPageRead ?: 0,
-            lastReadAt = chapterUser?.lastReadAt ?: 0,
+            read = chapterDataClass.read,
+            lastPageRead = chapterDataClass.lastPageRead,
+            lastReadAt = chapterDataClass.lastReadAt,
             sourceOrder = chapterDataClass.index,
-            downloaded = chapterUser?.isDownloaded ?: false,
+            downloaded = chapterDataClass.downloaded,
             pageCount = chapterDataClass.pageCount,
             url = chapterDataClass.realUrl,
             cbzFileSize =
-                if (chapterUser?.isDownloaded == true) {
+                if (chapterDataClass.downloaded) {
                     withContext(Dispatchers.IO) {
                         runCatching { ChapterDownloadHelper.getChapterArchiveSize(mangaId, chapterDataClass.id) }.getOrNull()
                     }
@@ -235,34 +211,24 @@ object ChapterRepository {
         )
     }
 
-    fun getLibraryUpdates(
-        userId: Int,
-        pageNum: Int,
-    ): Pair<List<OpdsLibraryUpdateAcqEntry>, Long> =
+    fun getLibraryUpdates(pageNum: Int): Pair<List<OpdsLibraryUpdateAcqEntry>, Long> =
         transaction {
             val query =
                 ChapterTable
-                    .getWithUserData(userId)
-                    .innerJoin(
-                        MangaTable.getWithUserData(userId),
-                        { ChapterTable.manga },
-                        { MangaTable.id },
-                    ).innerJoin(
-                        SourceTable,
-                        { MangaTable.sourceReference },
-                        { SourceTable.id },
-                    ).select(
-                        ChapterTable.columns + MangaTable.title + MangaTable.author +
-                            MangaTable.thumbnail_url + MangaTable.id + SourceTable.lang,
-                    ).where { MangaUserTable.inLibrary eq true }
+                    .join(MangaTable, JoinType.INNER, ChapterTable.manga, MangaTable.id)
+                    .join(SourceTable, JoinType.INNER, MangaTable.sourceReference, SourceTable.id)
+                    .select(
+                        ChapterTable.columns + MangaTable.title + MangaTable.author + MangaTable.thumbnail_url + MangaTable.id +
+                            SourceTable.lang,
+                    ).where { MangaTable.inLibrary eq true }
 
             val totalCount = query.count()
 
             val rawItems =
                 query
                     .orderBy(ChapterTable.fetchedAt to SortOrder.DESC, ChapterTable.sourceOrder to SortOrder.DESC)
-                    .limit(opdsItemsPerPage(userId))
-                    .offset(((pageNum - 1) * opdsItemsPerPage(userId)).toLong())
+                    .limit(opdsItemsPerPageBounded)
+                    .offset(((pageNum - 1) * opdsItemsPerPageBounded).toLong())
                     .toList()
 
             val mangaIds = rawItems.map { it[MangaTable.id].value }.distinct()
@@ -293,34 +259,24 @@ object ChapterRepository {
             Pair(items, totalCount)
         }
 
-    fun getHistory(
-        userId: Int,
-        pageNum: Int,
-    ): Pair<List<OpdsHistoryAcqEntry>, Long> =
+    fun getHistory(pageNum: Int): Pair<List<OpdsHistoryAcqEntry>, Long> =
         transaction {
             val query =
                 ChapterTable
-                    .getWithUserData(userId)
-                    .innerJoin(
-                        MangaTable.getWithUserData(userId),
-                        { ChapterTable.manga },
-                        { MangaTable.id },
-                    ).innerJoin(
-                        SourceTable,
-                        { MangaTable.sourceReference },
-                        { SourceTable.id },
-                    ).select(
+                    .join(MangaTable, JoinType.INNER, ChapterTable.manga, MangaTable.id)
+                    .join(SourceTable, JoinType.INNER, MangaTable.sourceReference, SourceTable.id)
+                    .select(
                         ChapterTable.columns + MangaTable.title + MangaTable.author + MangaTable.thumbnail_url + MangaTable.id +
                             SourceTable.lang,
-                    ).where { ChapterUserTable.lastReadAt greater 0L }
+                    ).where { ChapterTable.lastReadAt greater 0L }
 
             val totalCount = query.count()
 
             val rawItems =
                 query
-                    .orderBy(ChapterUserTable.lastReadAt to SortOrder.DESC)
-                    .limit(opdsItemsPerPage(userId))
-                    .offset(((pageNum - 1) * opdsItemsPerPage(userId)).toLong())
+                    .orderBy(ChapterTable.lastReadAt to SortOrder.DESC)
+                    .limit(opdsItemsPerPageBounded)
+                    .offset(((pageNum - 1) * opdsItemsPerPageBounded).toLong())
                     .toList()
 
             val mangaIds = rawItems.map { it[MangaTable.id].value }.distinct()
@@ -351,14 +307,11 @@ object ChapterRepository {
             Pair(items, totalCount)
         }
 
-    fun getChapterFilterCounts(
-        userId: Int,
-        mangaId: Int,
-    ): Map<String, Long> =
+    fun getChapterFilterCounts(mangaId: Int): Map<String, Long> =
         transaction {
-            val baseQuery = ChapterTable.getWithUserData(userId).select(ChapterTable.id).where { ChapterTable.manga eq mangaId }
-            val readCount = baseQuery.copy().andWhere { ChapterUserTable.isRead eq true }.count()
-            val unreadCount = baseQuery.copy().andWhere { ChapterUserTable.isRead eq false or (ChapterUserTable.isRead.isNull()) }.count()
+            val baseQuery = ChapterTable.select(ChapterTable.id).where { ChapterTable.manga eq mangaId }
+            val readCount = baseQuery.copy().andWhere { ChapterTable.isRead eq true }.count()
+            val unreadCount = baseQuery.copy().andWhere { ChapterTable.isRead eq false }.count()
             val allCount = baseQuery.copy().count()
 
             mapOf(

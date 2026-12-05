@@ -21,22 +21,15 @@ import org.jetbrains.exposed.v1.core.greater
 import org.jetbrains.exposed.v1.core.greaterEq
 import org.jetbrains.exposed.v1.core.inList
 import org.jetbrains.exposed.v1.core.intLiteral
-import org.jetbrains.exposed.v1.core.isNull
-import org.jetbrains.exposed.v1.core.or
 import org.jetbrains.exposed.v1.core.sum
 import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
-import suwayomi.tachidesk.graphql.server.getAttribute
 import suwayomi.tachidesk.graphql.types.ChapterNodeList
 import suwayomi.tachidesk.graphql.types.ChapterNodeList.Companion.toNodeList
 import suwayomi.tachidesk.graphql.types.ChapterType
 import suwayomi.tachidesk.manga.model.table.ChapterTable
-import suwayomi.tachidesk.manga.model.table.ChapterUserTable
-import suwayomi.tachidesk.manga.model.table.getWithUserData
-import suwayomi.tachidesk.server.JavalinSetup
 import suwayomi.tachidesk.server.JavalinSetup.future
-import suwayomi.tachidesk.server.user.requireUser
 
 class ChapterDataLoader : KotlinDataLoader<Int, ChapterType> {
     override val dataLoaderName = "ChapterDataLoader"
@@ -44,12 +37,10 @@ class ChapterDataLoader : KotlinDataLoader<Int, ChapterType> {
     override fun getDataLoader(graphQLContext: GraphQLContext): DataLoader<Int, ChapterType> =
         DataLoaderFactory.newDataLoader { ids ->
             future {
-                val userId = graphQLContext.getAttribute(JavalinSetup.Attribute.TachideskUser).requireUser()
                 transaction {
                     addLogger(Slf4jSqlDebugLogger)
                     val chapters =
                         ChapterTable
-                            .getWithUserData(userId)
                             .selectAll()
                             .where { ChapterTable.id inList ids }
                             .map { ChapterType(it) }
@@ -66,12 +57,10 @@ class ChaptersForMangaDataLoader : KotlinDataLoader<Int, ChapterNodeList> {
     override fun getDataLoader(graphQLContext: GraphQLContext): DataLoader<Int, ChapterNodeList> =
         DataLoaderFactory.newDataLoader { ids ->
             future {
-                val userId = graphQLContext.getAttribute(JavalinSetup.Attribute.TachideskUser).requireUser()
                 transaction {
                     addLogger(Slf4jSqlDebugLogger)
                     val chaptersByMangaId =
                         ChapterTable
-                            .getWithUserData(userId)
                             .selectAll()
                             .where { ChapterTable.manga inList ids }
                             .map { ChapterType(it) }
@@ -94,31 +83,29 @@ class ChapterFlagCountForMangaDataLoader : KotlinDataLoader<Int, MangaChapterSta
     override fun getDataLoader(graphQLContext: GraphQLContext): DataLoader<Int, MangaChapterStats> =
         DataLoaderFactory.newDataLoader { ids ->
             future {
-                val userId = graphQLContext.getAttribute(JavalinSetup.Attribute.TachideskUser).requireUser()
                 transaction {
                     addLogger(Slf4jSqlDebugLogger)
 
                     val unreadCount =
                         Case()
-                            .When(ChapterUserTable.isRead eq false or (ChapterUserTable.isRead.isNull()), intLiteral(1))
+                            .When(ChapterTable.isRead eq false, intLiteral(1))
                             .Else(intLiteral(0))
                             .sum()
 
                     val downloadCount =
                         Case()
-                            .When(ChapterUserTable.isDownloaded eq true, intLiteral(1))
+                            .When(ChapterTable.isDownloaded eq true, intLiteral(1))
                             .Else(intLiteral(0))
                             .sum()
 
                     val bookmarkCount =
                         Case()
-                            .When(ChapterUserTable.isBookmarked eq true, intLiteral(1))
+                            .When(ChapterTable.isBookmarked eq true, intLiteral(1))
                             .Else(intLiteral(0))
                             .sum()
 
                     val statsByMangaId =
                         ChapterTable
-                            .getWithUserData(userId)
                             .select(
                                 ChapterTable.manga,
                                 unreadCount,
@@ -162,7 +149,10 @@ class HasDuplicateChaptersForMangaDataLoader : KotlinDataLoader<Int, Boolean> {
                         ChapterTable
                             .select(ChapterTable.manga, ChapterTable.chapter_number, ChapterTable.chapter_number.count())
                             .where {
-                                (ChapterTable.manga inList ids) and
+                                (
+                                    ChapterTable.manga inList
+                                        ids
+                                ) and
                                     (ChapterTable.chapter_number greaterEq 0f)
                             }.groupBy(ChapterTable.manga, ChapterTable.chapter_number)
                             .having { ChapterTable.chapter_number.count() greater 1 }
@@ -180,15 +170,13 @@ class LastReadChapterForMangaDataLoader : KotlinDataLoader<Int, ChapterType> {
     override fun getDataLoader(graphQLContext: GraphQLContext): DataLoader<Int, ChapterType> =
         DataLoaderFactory.newDataLoader { ids ->
             future {
-                val userId = graphQLContext.getAttribute(JavalinSetup.Attribute.TachideskUser).requireUser()
                 transaction {
                     addLogger(Slf4jSqlDebugLogger)
                     val lastReadChaptersByMangaId =
                         ChapterTable
-                            .getWithUserData(userId)
                             .selectAll()
                             .where { (ChapterTable.manga inList ids) }
-                            .orderBy(ChapterUserTable.lastReadAt to SortOrder.DESC)
+                            .orderBy(ChapterTable.lastReadAt to SortOrder.DESC)
                             .groupBy { it[ChapterTable.manga].value }
                     ids.map { id -> lastReadChaptersByMangaId[id]?.let { chapters -> ChapterType(chapters.first()) } }
                 }
@@ -202,14 +190,12 @@ class LatestReadChapterForMangaDataLoader : KotlinDataLoader<Int, ChapterType> {
     override fun getDataLoader(graphQLContext: GraphQLContext): DataLoader<Int, ChapterType> =
         DataLoaderFactory.newDataLoader { ids ->
             future {
-                val userId = graphQLContext.getAttribute(JavalinSetup.Attribute.TachideskUser).requireUser()
                 transaction {
                     addLogger(Slf4jSqlDebugLogger)
                     val latestReadChaptersByMangaId =
                         ChapterTable
-                            .getWithUserData(userId)
                             .selectAll()
-                            .where { (ChapterTable.manga inList ids) and (ChapterUserTable.isRead eq true) }
+                            .where { (ChapterTable.manga inList ids) and (ChapterTable.isRead eq true) }
                             .orderBy(ChapterTable.sourceOrder to SortOrder.DESC)
                             .groupBy { it[ChapterTable.manga].value }
                     ids.map { id -> latestReadChaptersByMangaId[id]?.let { chapters -> ChapterType(chapters.first()) } }
@@ -224,12 +210,10 @@ class LatestFetchedChapterForMangaDataLoader : KotlinDataLoader<Int, ChapterType
     override fun getDataLoader(graphQLContext: GraphQLContext): DataLoader<Int, ChapterType> =
         DataLoaderFactory.newDataLoader { ids ->
             future {
-                val userId = graphQLContext.getAttribute(JavalinSetup.Attribute.TachideskUser).requireUser()
                 transaction {
                     addLogger(Slf4jSqlDebugLogger)
                     val latestFetchedChaptersByMangaId =
                         ChapterTable
-                            .getWithUserData(userId)
                             .selectAll()
                             .where { (ChapterTable.manga inList ids) }
                             .orderBy(ChapterTable.fetchedAt to SortOrder.DESC, ChapterTable.sourceOrder to SortOrder.DESC)
@@ -246,12 +230,10 @@ class LatestUploadedChapterForMangaDataLoader : KotlinDataLoader<Int, ChapterTyp
     override fun getDataLoader(graphQLContext: GraphQLContext): DataLoader<Int, ChapterType> =
         DataLoaderFactory.newDataLoader { ids ->
             future {
-                val userId = graphQLContext.getAttribute(JavalinSetup.Attribute.TachideskUser).requireUser()
                 transaction {
                     addLogger(Slf4jSqlDebugLogger)
                     val latestUploadedChaptersByMangaId =
                         ChapterTable
-                            .getWithUserData(userId)
                             .selectAll()
                             .where { (ChapterTable.manga inList ids) }
                             .orderBy(ChapterTable.date_upload to SortOrder.DESC, ChapterTable.sourceOrder to SortOrder.DESC)
@@ -268,17 +250,13 @@ class FirstUnreadChapterForMangaDataLoader : KotlinDataLoader<Int, ChapterType> 
     override fun getDataLoader(graphQLContext: GraphQLContext): DataLoader<Int, ChapterType> =
         DataLoaderFactory.newDataLoader { ids ->
             future {
-                val userId = graphQLContext.getAttribute(JavalinSetup.Attribute.TachideskUser).requireUser()
                 transaction {
                     addLogger(Slf4jSqlDebugLogger)
                     val firstUnreadChaptersByMangaId =
                         ChapterTable
-                            .getWithUserData(userId)
                             .selectAll()
-                            .where {
-                                (ChapterTable.manga inList ids) and
-                                    (ChapterUserTable.isRead eq false or (ChapterUserTable.isRead.isNull()))
-                            }.orderBy(ChapterTable.sourceOrder to SortOrder.ASC)
+                            .where { (ChapterTable.manga inList ids) and (ChapterTable.isRead eq false) }
+                            .orderBy(ChapterTable.sourceOrder to SortOrder.ASC)
                             .groupBy { it[ChapterTable.manga].value }
                     ids.map { id -> firstUnreadChaptersByMangaId[id]?.let { chapters -> ChapterType(chapters.first()) } }
                 }
@@ -292,12 +270,10 @@ class HighestNumberedChapterForMangaDataLoader : KotlinDataLoader<Int, ChapterTy
     override fun getDataLoader(graphQLContext: GraphQLContext): DataLoader<Int, ChapterType> =
         DataLoaderFactory.newDataLoader { ids ->
             future {
-                val userId = graphQLContext.getAttribute(JavalinSetup.Attribute.TachideskUser).requireUser()
                 transaction {
                     addLogger(Slf4jSqlDebugLogger)
                     val highestNumberedChaptersByMangaId =
                         ChapterTable
-                            .getWithUserData(userId)
                             .selectAll()
                             .where { (ChapterTable.manga inList ids) and (ChapterTable.chapter_number greater 0f) }
                             .orderBy(ChapterTable.chapter_number to SortOrder.DESC_NULLS_LAST)

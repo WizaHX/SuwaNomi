@@ -2,14 +2,12 @@
 
 package suwayomi.tachidesk.graphql.mutations
 
-import com.expediagroup.graphql.generator.annotations.GraphQLIgnore
 import org.jetbrains.exposed.v1.core.LikePattern
 import org.jetbrains.exposed.v1.core.Op
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.greaterEq
 import org.jetbrains.exposed.v1.core.inList
-import org.jetbrains.exposed.v1.core.innerJoin
 import org.jetbrains.exposed.v1.core.like
 import org.jetbrains.exposed.v1.core.minus
 import org.jetbrains.exposed.v1.core.or
@@ -33,7 +31,6 @@ import suwayomi.tachidesk.manga.model.table.CategoryMangaTable
 import suwayomi.tachidesk.manga.model.table.CategoryMetaTable
 import suwayomi.tachidesk.manga.model.table.CategoryTable
 import suwayomi.tachidesk.manga.model.table.MangaTable
-import suwayomi.tachidesk.manga.model.table.getWithUserData
 
 class CategoryMutation {
     data class SetCategoryMetaInput(
@@ -47,14 +44,10 @@ class CategoryMutation {
     )
 
     @RequireAuth
-    fun setCategoryMeta(
-        @GraphQLIgnore
-        userId: Int,
-        input: SetCategoryMetaInput,
-    ): SetCategoryMetaPayload? {
+    fun setCategoryMeta(input: SetCategoryMetaInput): SetCategoryMetaPayload? {
         val (clientMutationId, meta) = input
 
-        Category.modifyMeta(userId, meta.categoryId, meta.key, meta.value)
+        Category.modifyMeta(meta.categoryId, meta.key, meta.value)
 
         return SetCategoryMetaPayload(clientMutationId, meta)
     }
@@ -72,11 +65,7 @@ class CategoryMutation {
     )
 
     @RequireAuth
-    fun deleteCategoryMeta(
-        @GraphQLIgnore
-        userId: Int,
-        input: DeleteCategoryMetaInput,
-    ): DeleteCategoryMetaPayload? {
+    fun deleteCategoryMeta(input: DeleteCategoryMetaInput): DeleteCategoryMetaPayload? {
         val (clientMutationId, categoryId, key) = input
 
         val (meta, category) =
@@ -84,17 +73,10 @@ class CategoryMutation {
                 val meta =
                     CategoryMetaTable
                         .selectAll()
-                        .where {
-                            CategoryMetaTable.user eq userId and
-                                (CategoryMetaTable.ref eq categoryId) and
-                                (CategoryMetaTable.key eq key)
-                        }.firstOrNull()
+                        .where { (CategoryMetaTable.ref eq categoryId) and (CategoryMetaTable.key eq key) }
+                        .firstOrNull()
 
-                CategoryMetaTable.deleteWhere {
-                    CategoryMetaTable.user eq userId and
-                        (CategoryMetaTable.ref eq categoryId) and
-                        (CategoryMetaTable.key eq key)
-                }
+                CategoryMetaTable.deleteWhere { (CategoryMetaTable.ref eq categoryId) and (CategoryMetaTable.key eq key) }
 
                 val category =
                     transaction {
@@ -128,11 +110,7 @@ class CategoryMutation {
     )
 
     @RequireAuth
-    fun setCategoryMetas(
-        @GraphQLIgnore
-        userId: Int,
-        input: SetCategoryMetasInput,
-    ): SetCategoryMetasPayload? {
+    fun setCategoryMetas(input: SetCategoryMetasInput): SetCategoryMetasPayload? {
         val (clientMutationId, items) = input
 
         val metaByCategoryId =
@@ -143,7 +121,7 @@ class CategoryMutation {
                 }.groupBy({ it.first }, { it.second })
                 .mapValues { (_, maps) -> maps.reduce { acc, map -> acc + map } }
 
-        Category.modifyCategoriesMetas(userId, metaByCategoryId)
+        Category.modifyCategoriesMetas(metaByCategoryId)
 
         val allCategoryIds = metaByCategoryId.keys
         val allMetaKeys = metaByCategoryId.values.flatMap { item -> item.keys }.distinct()
@@ -153,15 +131,13 @@ class CategoryMutation {
                 val updatedMetas =
                     CategoryMetaTable
                         .selectAll()
-                        .where {
-                            (CategoryMetaTable.user eq userId) and (CategoryMetaTable.ref inList allCategoryIds) and
-                                (CategoryMetaTable.key inList allMetaKeys)
-                        }.map { CategoryMetaType(it) }
+                        .where { (CategoryMetaTable.ref inList allCategoryIds) and (CategoryMetaTable.key inList allMetaKeys) }
+                        .map { CategoryMetaType(it) }
 
                 val categories =
                     CategoryTable
                         .selectAll()
-                        .where { CategoryTable.user eq userId and (CategoryTable.id inList allCategoryIds) }
+                        .where { CategoryTable.id inList allCategoryIds }
                         .map { CategoryType(it) }
                         .distinctBy { it.id }
 
@@ -189,11 +165,7 @@ class CategoryMutation {
     )
 
     @RequireAuth
-    fun deleteCategoryMetas(
-        @GraphQLIgnore
-        userId: Int,
-        input: DeleteCategoryMetasInput,
-    ): DeleteCategoryMetasPayload? {
+    fun deleteCategoryMetas(input: DeleteCategoryMetasInput): DeleteCategoryMetasPayload? {
         val (clientMutationId, items) = input
 
         items.forEach { item ->
@@ -224,8 +196,7 @@ class CategoryMutation {
                             keyCondition ?: prefixCondition!!
                         }
 
-                    val condition =
-                        (CategoryMetaTable.user eq userId) and (CategoryMetaTable.ref inList item.categoryIds) and metaKeyCondition
+                    val condition = (CategoryMetaTable.ref inList item.categoryIds) and metaKeyCondition
 
                     deletedMetas +=
                         CategoryMetaTable
@@ -282,40 +253,33 @@ class CategoryMutation {
     )
 
     private fun updateCategories(
-        @GraphQLIgnore
-        userId: Int,
         ids: List<Int>,
         patch: UpdateCategoryPatch,
     ) {
         transaction {
-            // The default category row is protected from rename and landing-flag changes;
             if (patch.name != null) {
-                CategoryTable.update({
-                    CategoryTable.id inList ids and (CategoryTable.user eq userId) and (CategoryTable.isDefaultCategory eq false)
-                }) { update ->
+                CategoryTable.update({ CategoryTable.id inList ids }) { update ->
                     patch.name.also {
                         update[name] = it
                     }
                 }
             }
             if (patch.default != null) {
-                CategoryTable.update({
-                    CategoryTable.id inList ids and (CategoryTable.user eq userId) and (CategoryTable.isDefaultCategory eq false)
-                }) { update ->
+                CategoryTable.update({ CategoryTable.id inList ids }) { update ->
                     patch.default.also {
                         update[isDefault] = it
                     }
                 }
             }
             if (patch.includeInUpdate != null) {
-                CategoryTable.update({ CategoryTable.id inList ids and (CategoryTable.user eq userId) }) { update ->
+                CategoryTable.update({ CategoryTable.id inList ids }) { update ->
                     patch.includeInUpdate.also {
                         update[includeInUpdate] = it.value
                     }
                 }
             }
             if (patch.includeInDownload != null) {
-                CategoryTable.update({ CategoryTable.id inList ids and (CategoryTable.user eq userId) }) { update ->
+                CategoryTable.update({ CategoryTable.id inList ids }) { update ->
                     patch.includeInDownload.also {
                         update[includeInDownload] = it.value
                     }
@@ -325,23 +289,14 @@ class CategoryMutation {
     }
 
     @RequireAuth
-    fun updateCategory(
-        @GraphQLIgnore
-        userId: Int,
-        input: UpdateCategoryInput,
-    ): UpdateCategoryPayload? {
+    fun updateCategory(input: UpdateCategoryInput): UpdateCategoryPayload? {
         val (clientMutationId, id, patch) = input
 
-        updateCategories(userId, listOf(id), patch)
+        updateCategories(listOf(id), patch)
 
         val category =
             transaction {
-                CategoryType(
-                    CategoryTable
-                        .selectAll()
-                        .where { CategoryTable.id eq id and (CategoryTable.user eq userId) }
-                        .first(),
-                )
+                CategoryType(CategoryTable.selectAll().where { CategoryTable.id eq id }.first())
             }
 
         return UpdateCategoryPayload(
@@ -351,21 +306,14 @@ class CategoryMutation {
     }
 
     @RequireAuth
-    fun updateCategories(
-        @GraphQLIgnore
-        userId: Int,
-        input: UpdateCategoriesInput,
-    ): UpdateCategoriesPayload? {
+    fun updateCategories(input: UpdateCategoriesInput): UpdateCategoriesPayload? {
         val (clientMutationId, ids, patch) = input
 
-        updateCategories(userId, ids, patch)
+        updateCategories(ids, patch)
 
         val categories =
             transaction {
-                CategoryTable
-                    .selectAll()
-                    .where { CategoryTable.id inList ids and (CategoryTable.user eq userId) }
-                    .map { CategoryType(it) }
+                CategoryTable.selectAll().where { CategoryTable.id inList ids }.map { CategoryType(it) }
             }
 
         return UpdateCategoriesPayload(
@@ -386,26 +334,18 @@ class CategoryMutation {
     )
 
     @RequireAuth
-    fun updateCategoryOrder(
-        @GraphQLIgnore
-        userId: Int,
-        input: UpdateCategoryOrderInput,
-    ): UpdateCategoryOrderPayload? {
+    fun updateCategoryOrder(input: UpdateCategoryOrderInput): UpdateCategoryOrderPayload? {
         val (clientMutationId, categoryId, position) = input
         require(position > 0) {
             "'order' must not be <= 0"
         }
 
         // position-based: stored sort_order values can collide (pre-existing adopted 0-based rows; sync skips newer local copies)
-        Category.moveCategoryToPosition(userId, categoryId, position)
+        Category.moveCategoryToPosition(categoryId, position)
 
         val categories =
             transaction {
-                CategoryTable
-                    .selectAll()
-                    .where { CategoryTable.user eq userId }
-                    .orderBy(CategoryTable.order)
-                    .map { CategoryType(it) }
+                CategoryTable.selectAll().orderBy(CategoryTable.order).map { CategoryType(it) }
             }
 
         return UpdateCategoryOrderPayload(
@@ -429,14 +369,10 @@ class CategoryMutation {
     )
 
     @RequireAuth
-    fun createCategory(
-        @GraphQLIgnore
-        userId: Int,
-        input: CreateCategoryInput,
-    ): CreateCategoryPayload? {
+    fun createCategory(input: CreateCategoryInput): CreateCategoryPayload? {
         val (clientMutationId, name, order, default, includeInUpdate, includeInDownload) = input
         transaction {
-            require(CategoryTable.selectAll().where { CategoryTable.name eq input.name and (CategoryTable.user eq userId) }.isEmpty()) {
+            require(CategoryTable.selectAll().where { CategoryTable.name eq input.name }.isEmpty()) {
                 "'name' must be unique"
             }
         }
@@ -452,14 +388,13 @@ class CategoryMutation {
         val category =
             transaction {
                 if (order != null) {
-                    CategoryTable.update({ CategoryTable.order greaterEq order and (CategoryTable.user eq userId) }) {
+                    CategoryTable.update({ CategoryTable.order greaterEq order }) {
                         it[CategoryTable.order] = CategoryTable.order + 1
                     }
                 }
 
                 val id =
                     CategoryTable.insertAndGetId {
-                        it[CategoryTable.user] = userId
                         it[CategoryTable.name] = input.name
                         it[CategoryTable.order] = order ?: Int.MAX_VALUE
                         if (default != null) {
@@ -473,9 +408,9 @@ class CategoryMutation {
                         }
                     }
 
-                Category.normalizeCategories(userId)
+                Category.normalizeCategories()
 
-                CategoryType(CategoryTable.selectAll().where { CategoryTable.id eq id and (CategoryTable.user eq userId) }.first())
+                CategoryType(CategoryTable.selectAll().where { CategoryTable.id eq id }.first())
             }
 
         return CreateCategoryPayload(clientMutationId, category)
@@ -493,15 +428,9 @@ class CategoryMutation {
     )
 
     @RequireAuth
-    fun deleteCategory(
-        @GraphQLIgnore
-        userId: Int,
-        input: DeleteCategoryInput,
-    ): DeleteCategoryPayload? {
+    fun deleteCategory(input: DeleteCategoryInput): DeleteCategoryPayload? {
         val (clientMutationId, categoryId) = input
-
-        val defaultCategoryId = Category.getDefaultCategoryId(userId)
-        if (categoryId == defaultCategoryId) { // Don't delete default category
+        if (categoryId == 0) { // Don't delete default category
             return DeleteCategoryPayload(
                 clientMutationId,
                 null,
@@ -514,27 +443,22 @@ class CategoryMutation {
                 val category =
                     CategoryTable
                         .selectAll()
-                        .where { CategoryTable.id eq categoryId and (CategoryTable.user eq userId) }
+                        .where { CategoryTable.id eq categoryId }
                         .firstOrNull()
 
                 val mangas =
                     transaction {
                         MangaTable
-                            .getWithUserData(userId)
-                            .innerJoin(
-                                CategoryMangaTable,
-                                onColumn = { MangaTable.id },
-                                otherColumn = { CategoryMangaTable.manga },
-                                additionalConstraint = { CategoryMangaTable.user eq userId },
-                            ).selectAll()
+                            .innerJoin(CategoryMangaTable)
+                            .selectAll()
                             .where { CategoryMangaTable.category eq categoryId }
                             .map { MangaType(it) }
                     }
 
-                CategoryTable.deleteWhere { CategoryTable.id eq categoryId and (CategoryTable.user eq userId) }
+                CategoryTable.deleteWhere { CategoryTable.id eq categoryId }
 
-                Category.normalizeCategories(userId)
-                category?.let { SyncYomiSyncService.rememberDeletedCategory(userId, it[CategoryTable.uid]) }
+                Category.normalizeCategories()
+                category?.let { SyncYomiSyncService.rememberDeletedCategory(it[CategoryTable.uid]) }
 
                 if (category != null) {
                     CategoryType(category)
@@ -575,47 +499,32 @@ class CategoryMutation {
     )
 
     private fun updateMangas(
-        userId: Int,
         ids: List<Int>,
         patch: UpdateMangaCategoriesPatch,
     ) {
-        val removeFromCategoryIds = patch.removeFromCategories.orEmpty()
-        val addToCategoryIds = patch.addToCategories.orEmpty()
         transaction {
             if (patch.clearCategories == true) {
-                CategoryMangaTable.deleteWhere { CategoryMangaTable.manga inList ids and (CategoryMangaTable.user eq userId) }
-            } else if (removeFromCategoryIds.isNotEmpty()) {
+                CategoryMangaTable.deleteWhere { CategoryMangaTable.manga inList ids }
+            } else if (!patch.removeFromCategories.isNullOrEmpty()) {
                 CategoryMangaTable.deleteWhere {
-                    (CategoryMangaTable.manga inList ids) and
-                        (CategoryMangaTable.category inList removeFromCategoryIds) and
-                        (CategoryMangaTable.user eq userId)
+                    (CategoryMangaTable.manga inList ids) and (CategoryMangaTable.category inList patch.removeFromCategories)
                 }
             }
-            if (addToCategoryIds.isNotEmpty()) {
-                CategoryManga.addMangasToCategories(userId, ids, addToCategoryIds)
+            if (!patch.addToCategories.isNullOrEmpty()) {
+                CategoryManga.addMangasToCategories(ids, patch.addToCategories)
             }
         }
     }
 
     @RequireAuth
-    fun updateMangaCategories(
-        @GraphQLIgnore
-        userId: Int,
-        input: UpdateMangaCategoriesInput,
-    ): UpdateMangaCategoriesPayload? {
+    fun updateMangaCategories(input: UpdateMangaCategoriesInput): UpdateMangaCategoriesPayload? {
         val (clientMutationId, id, patch) = input
 
-        updateMangas(userId, listOf(id), patch)
+        updateMangas(listOf(id), patch)
 
         val manga =
             transaction {
-                MangaType(
-                    MangaTable
-                        .getWithUserData(userId)
-                        .selectAll()
-                        .where { MangaTable.id eq id }
-                        .first(),
-                )
+                MangaType(MangaTable.selectAll().where { MangaTable.id eq id }.first())
             }
 
         return UpdateMangaCategoriesPayload(
@@ -625,22 +534,14 @@ class CategoryMutation {
     }
 
     @RequireAuth
-    fun updateMangasCategories(
-        @GraphQLIgnore
-        userId: Int,
-        input: UpdateMangasCategoriesInput,
-    ): UpdateMangasCategoriesPayload? {
+    fun updateMangasCategories(input: UpdateMangasCategoriesInput): UpdateMangasCategoriesPayload? {
         val (clientMutationId, ids, patch) = input
 
-        updateMangas(userId, ids, patch)
+        updateMangas(ids, patch)
 
         val mangas =
             transaction {
-                MangaTable
-                    .getWithUserData(userId)
-                    .selectAll()
-                    .where { MangaTable.id inList ids }
-                    .map { MangaType(it) }
+                MangaTable.selectAll().where { MangaTable.id inList ids }.map { MangaType(it) }
             }
 
         return UpdateMangasCategoriesPayload(

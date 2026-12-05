@@ -8,13 +8,11 @@
 package suwayomi.tachidesk.graphql.queries
 
 import com.expediagroup.graphql.generator.annotations.GraphQLDeprecated
-import com.expediagroup.graphql.generator.annotations.GraphQLIgnore
 import com.expediagroup.graphql.server.extensions.getValueFromDataLoader
 import graphql.schema.DataFetchingEnvironment
 import org.jetbrains.exposed.v1.core.Column
 import org.jetbrains.exposed.v1.core.Op
 import org.jetbrains.exposed.v1.core.SortOrder
-import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.greater
 import org.jetbrains.exposed.v1.core.less
 import org.jetbrains.exposed.v1.jdbc.selectAll
@@ -110,8 +108,6 @@ class MetaQuery {
 
     @RequireAuth
     fun metas(
-        @GraphQLIgnore
-        userId: Int,
         condition: MetaCondition? = null,
         filter: MetaFilter? = null,
         @GraphQLDeprecated(
@@ -133,7 +129,7 @@ class MetaQuery {
     ): GlobalMetaNodeList {
         val queryResults =
             transaction {
-                val res = GlobalMetaTable.selectAll().where { GlobalMetaTable.user eq userId }
+                val res = GlobalMetaTable.selectAll()
 
                 res.applyOps(condition, filter)
 
