@@ -1,6 +1,9 @@
 # Current progress
 
-Updated: 2026-10-07. Slim Docker packaging is merged into local `main`; publication is pending. See [Docker deployment](docker-deployment.md) for build, publish and run instructions.
+Updated: 2026-12-05. On local `main`, merged latest upstream server stable `v2.4.2373` (`9f8cc818b`) as `3f101da60`. Latest stable WebUI `v20260929.01` (`41443eaba`) is already in our history; its subtree pull made no changes. Existing preview ancestry and SuwaNomi changes are retained. Nothing pushed during this update.
+
+The server conflict in `JavalinSetup.kt` was resolved by retaining upstream CSRF protection and our existing suspend user-context calls. Backup tests were adapted to upstream's temporary-file return type; backup format and serializers are unchanged. Local compilation/tests were stopped at the owner's request; use GitHub for builds, not this machine. Diff checks passed.
+
 
 ## Verified
 
@@ -12,6 +15,7 @@ Updated: 2026-10-07. Slim Docker packaging is merged into local `main`; publicat
 
 ## Next
 
-- Push merged `main` and run the Docker workflow to publish the slim image as `latest`. The previous publication is [run 37597121426](https://github.com/WizaHX/SuwaNomi/actions/runs/37597121426).
+- Push the upstream merge and run the GitHub workflow; this update has not completed compilation or tests locally. Previous validation below predates this merge.
+- Review/update the Docker runtime pin separately: it still supplies the older Java runtime, so merging upstream source does not incorporate the stable release’s bundled JRE update.
 - Test the published slim image on the Raspberry Pi's ARM64 OS.
 - WebView cookie sharing remains unverified. Batch migration testing is deferred at the owner's request.

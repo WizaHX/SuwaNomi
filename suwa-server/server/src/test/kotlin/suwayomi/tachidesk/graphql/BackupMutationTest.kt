@@ -71,7 +71,7 @@ class BackupMutationTest : GraphQLTest() {
         val filename = url.substringAfterLast('/')
 
         // decode the backup file that the mutation produced
-        val backupPath = TemporaryFileStorage.retrieveFile(filename)
+        val backupPath = TemporaryFileStorage.retrieveFile(filename).path
         val backup = decodeBackup(Files.readAllBytes(backupPath))
 
         val titles = backup.backupManga.map { it.title }.toSet()
@@ -100,7 +100,7 @@ class BackupMutationTest : GraphQLTest() {
 
         response.assertNoErrors()
         val filename = (response.dataPath("createBackup", "url") as String).substringAfterLast('/')
-        val backupPath = TemporaryFileStorage.retrieveFile(filename)
+        val backupPath = TemporaryFileStorage.retrieveFile(filename).path
         val backup = decodeBackup(Files.readAllBytes(backupPath))
 
         assertNull(
@@ -130,7 +130,7 @@ class BackupMutationTest : GraphQLTest() {
 
         response.assertNoErrors()
         val filename = (response.dataPath("createBackup", "url") as String).substringAfterLast('/')
-        val backupPath = TemporaryFileStorage.retrieveFile(filename)
+        val backupPath = TemporaryFileStorage.retrieveFile(filename).path
         val backup = decodeBackup(Files.readAllBytes(backupPath))
 
         assertNotNull(
